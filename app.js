@@ -1092,13 +1092,17 @@ function radarBlock(b) {
 }
 
 // ---------- Stunden (Migr. 306–308, 29.11.2026) ----------
-// Marcel: Niemand tippt in die App. Eingetragen wird über Claude, das Board ist reine Übersicht.
-// Erlaubt sind genau zwei Bestätigungsklicks: „Passt“ (Vorschläge eines Tages) und „auf Intern“ (Rest eines Tages).
+// Marcel: Niemand tippt in die App. Eingetragen wird über Claude, das Board ist die Übersicht.
+// Ohne Tippen geht: „Passt“ (Vorschläge eines Tages), „auf Intern“ (Rest eines Tages), Dauer einer Zeile in
+// 15-Minuten-Schritten (−/+ oder Kante in der Zeitleiste ziehen) und die Arbeitszeit des Tages (−/+). Kein Eingabefeld.
 // Sichtbar für alle, bei denen der Wochen-Aufruf ohne Fehler kommt UND eine Soll-Zeit hinterlegt ist; das Ergebnis
 // steht in localStorage (gb_stunden_an), damit beim nächsten Laden nichts springt.
-// STD.jetzt = die laufende Woche (Karte im Dashboard, Marke in der Seitenleiste), STD.d = die Woche auf der Stunden-Seite.
+// STD.jetzt = die laufende Woche (Karte im Dashboard, Marke in der Seitenleiste), STD.d = die Woche auf der Stunden-Seite,
+// STD.mon = der Monat im Monatskasten (blättert unabhängig von der Woche).
 const STD = { an: localStorage.getItem('gb_stunden_an') === '1', jetzt: null, jetztAm: 0, jetztLaedt: false,
-  d: null, ziel: null, aktiv: null, laedt: 0 };
+  d: null, ziel: null, aktiv: null, laedt: 0, mon: null, monErster: null, monNr: 0, monFest: false,
+  azOffen: null, azFelder: {}, fokus: null, zieht: false, schreibt: 0, holt: 0 };
+const STD_W = new Map(); // gesammelte Klicks: Schlüssel → Timer
 const STD_TAG = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
 const STD_MONAT = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const STD_ICO = {
@@ -1107,6 +1111,8 @@ const STD_ICO = {
   rechts: '<path d="m9.5 6 6 6-6 6"/>',
   ok: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   rede: '<path d="M5 6.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3v-3H5A1.5 1.5 0 0 1 3.5 16V8A1.5 1.5 0 0 1 5 6.5Z"/>',
+  minus: '<path d="M6 12h12"/>',
+  plus: '<path d="M12 6v12M6 12h12"/>',
 };
 function stdIco(name) {
   const s = el('span', { class: 'ico' });
@@ -1114,7 +1120,9 @@ function stdIco(name) {
   return s;
 }
 const stdDauer = (m) => Math.floor((m || 0) / 60) + ':' + String((m || 0) % 60).padStart(2, '0');
+const stdMin = (hm) => +hm.split(':')[0] * 60 + +hm.split(':')[1];
 const stdPlus = (iso, n) => { const t = new Date(iso + 'T12:00:00'); t.setDate(t.getDate() + n); return t.toISOString().slice(0, 10); };
+const stdMonatPlus = (erster, n) => { const t = new Date(erster + 'T12:00:00'); t.setMonth(t.getMonth() + n); return t.toISOString().slice(0, 8) + '01'; };
 const stdWt = (iso) => new Date(iso + 'T12:00:00').getDay();
 const stdDatum = (iso) => iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.';
 const stdLang = (iso) => +iso.slice(8, 10) + '. ' + STD_MONAT[+iso.slice(5, 7) - 1];
@@ -1127,6 +1135,12 @@ function stdKw(iso) {
 const stdFarbe = (z) => (z.intern || !z.projekt ? '#6E6E67' : projDot(z.projekt));
 const stdDieseWoche = (d) => !!d && !d.fehler && d.heute >= d.woche_von && d.heute <= d.woche_bis;
 const stdAbwesend = (t) => (t.art === 'krank' ? 'Krank' : 'Urlaub');
+const stdLeer = (t) => t.zustand === 'frei' || t.zustand === 'vor';
+// Was vom Tag nach Bestätigtem und Vorgeschlagenem noch frei ist.
+const stdFrei = (t) => (t.anwesend != null ? Math.max(t.anwesend - (t.gebucht || 0) - (t.unvollstaendig || 0) - (t.vorschlag || 0), 0) : 0);
+// Notiert, zählt aber noch nicht: es fehlt eine Pflichtangabe (Leistungsphase, was genau, Leistungsart).
+const stdFehlt = (z) => (z.fehlt || []).length > 0;
+const STD_FEHLT = { lph: 'Leistungsphase', taetigkeit: 'was genau du gemacht hast', leistungsart: 'Grundleistung oder besondere Leistung' };
 // Sa/So nur, wenn dort etwas steht.
 const stdTage = (d) => d.tage.filter((t) => t.wochentag <= 5 || t.gebucht || t.vorschlag || t.zustand !== 'frei');
 
@@ -1152,20 +1166,41 @@ async function stundenJetztLade() {
   STD.jetztLaedt = false; STD.jetztAm = Date.now();
   if (d) stdJetztSetzen(d);
 }
+// Eine Antwort, die während gesammelter Klicks, eines laufenden Schreibens oder beim Ziehen eintrifft, wird verworfen:
+// sie wäre älter als das, was auf dem Bildschirm steht. Das Schreiben lädt danach selbst neu.
 async function stundenLade(tag) {
   STD.ziel = tag || null;
   const nr = ++STD.laedt;
+  STD.holt++;
   let d = await restRpc('assistant_stunden_woche', tag ? { p_tag: tag } : {}).catch(() => null);
+  STD.holt--;
   if (nr !== STD.laedt) return;
+  if (STD_W.size || STD.schreibt || STD.zieht) return;
   if (d && (d.fehler || stdDieseWoche(d))) stdJetztSetzen(d);
   if (!d) d = { fehler: 'Die Stunden konnten gerade nicht geladen werden.' };
+  if (!d.fehler && d.monat) {
+    const neueWoche = !STD.d || STD.d.fehler || STD.d.woche_von !== d.woche_von;
+    if (!STD.monErster || (neueWoche && !STD.monFest)) STD.monErster = d.monat.erster;
+    STD.monFest = false;
+    stundenMonatLade(STD.monErster);
+  }
   if (JSON.stringify(d) === JSON.stringify(STD.d)) return;
   STD.d = d;
   if (S.active?.typ === 'stunden') { renderStunden(); renderTopbar(); }
 }
+async function stundenMonatLade(erster) {
+  STD.monErster = erster;
+  const nr = ++STD.monNr;
+  STD.holt++;
+  const m = await restRpc('assistant_stunden_monat', { p_monat: erster }).catch(() => null);
+  STD.holt--;
+  if (nr !== STD.monNr || !m || m.fehler || JSON.stringify(m) === JSON.stringify(STD.mon)) return;
+  STD.mon = m;
+  if (S.active?.typ === 'stunden') renderStunden();
+}
 function stundenOeffne(tag) {
   if (tag || !stdDieseWoche(STD.d)) STD.d = null; // keine fremde Woche aufblitzen lassen
-  STD.ziel = tag || null; STD.aktiv = null;
+  STD.ziel = tag || null; STD.aktiv = null; STD.azOffen = null; STD.monErster = null;
   return wechsle('stunden', null, 'Stunden');
 }
 async function stundenKlick(knopf, fn, body) {
@@ -1173,6 +1208,48 @@ async function stundenKlick(knopf, fn, body) {
   const r = await restRpc(fn, body).catch(() => ({ fehler: 'Das hat gerade nicht geklappt. Bitte noch einmal versuchen.' }));
   if (r?.fehler) { uiHinweis(r.fehler); knopf.disabled = false; return; }
   await stundenLade(STD.ziel);
+}
+// Schnelle Klicks sammeln: erst nach „warte“ ms Ruhe geht EIN Aufruf mit dem Endwert raus, danach gilt wieder der Serverstand.
+function stdSpaeter(key, warte, fn) {
+  clearTimeout(STD_W.get(key));
+  STD_W.set(key, setTimeout(async () => {
+    STD_W.delete(key); STD.schreibt++;
+    const r = await fn().catch(() => ({ fehler: 'Das hat gerade nicht geklappt. Bitte noch einmal versuchen.' }));
+    STD.schreibt--;
+    if (r?.fehler) uiHinweis(r.fehler);
+    if (!STD_W.size && !STD.schreibt) await stundenLade(STD.ziel);
+  }, warte));
+}
+// Nach einer Änderung im Browser den Tag sofort nachrechnen (Summe, Rest, Zustand) -- der Server bestätigt kurz darauf.
+function stdNeuRechnen(t, d) {
+  t.gebucht = t.zeilen.reduce((n, z) => n + (z.status === 'vorschlag' || stdFehlt(z) ? 0 : z.minuten), 0);
+  t.unvollstaendig = t.zeilen.reduce((n, z) => n + (z.status !== 'vorschlag' && stdFehlt(z) ? z.minuten : 0), 0);
+  t.vorschlag = t.zeilen.reduce((n, z) => n + (z.status === 'vorschlag' ? z.minuten : 0), 0);
+  if (t.kommt && t.geht) t.anwesend = Math.max(stdMin(t.geht) - stdMin(t.kommt) - (t.pause || 0), 0);
+  if (t.anwesend == null || t.zustand === 'abwesend' || t.zustand === 'frei') return;
+  t.zustand = t.tag > d.heute && !t.gebucht && !t.unvollstaendig ? 'kommt' : t.gebucht >= t.anwesend ? 'fertig' : 'offen';
+  t.rest = t.zustand === 'kommt' ? null : Math.max(t.anwesend - t.gebucht - t.unvollstaendig, 0);
+  t.mehr = t.soll != null && t.zustand !== 'kommt' ? t.anwesend - t.soll : null;
+}
+function stdDauerSetzen(t, z, neu, warte, d) {
+  z.minuten = neu; z.dauer = stdDauer(neu);
+  stdNeuRechnen(t, d);
+  renderStunden(); renderTopbar();
+  stdSpaeter('z:' + z.id, warte, () => restRpc('assistant_stunden_setzen', { p_id: z.id, p_minuten: z.minuten }));
+}
+function stdZeitSetzen(t, feld, wert, d) {
+  if (feld === 'pause') t.pause = wert; else t[feld] = stdDauer(wert);
+  t.standard = false;
+  (STD.azFelder[t.tag] ||= new Set()).add(feld);
+  stdNeuRechnen(t, d);
+  renderStunden(); renderTopbar();
+  const hhmm = (s) => s.padStart(5, '0');
+  stdSpaeter('t:' + t.tag, 400, () => {
+    const f = STD.azFelder[t.tag] || new Set(); delete STD.azFelder[t.tag];
+    return restRpc('assistant_stunden_tag', { p_tag: t.tag,
+      ...(f.has('kommt') || f.has('geht') ? { p_kommt: hhmm(t.kommt), p_geht: hhmm(t.geht) } : {}),
+      ...(f.has('pause') ? { p_pause: t.pause } : {}) });
+  });
 }
 
 // Seitenleiste: Zeile unter „Mein Dashboard“, rechts die Marke, wenn heute noch etwas fehlt.
@@ -1204,12 +1281,12 @@ function stundenKarte() {
       zahl('Diese Woche', stdDauer(k.woche_ist), k.soll_woche != null ? 'von ' + stdDauer(k.soll_woche) : ''),
       zahl(s != null && s < 0 ? 'Minusstunden' : 'Überstunden',
         s == null ? '–' : (s > 0 ? '+' : s < 0 ? '−' : '') + stdDauer(Math.abs(s)),
-        s == null ? 'noch kein Stand' : 'seit ' + stdLang(k.saldo_seit), s == null || s === 0 ? '' : s < 0 ? 'minus' : 'plus')),
-    el('div', { class: 'st-was' },
+        s == null ? 'noch kein Stand' : 'seit ' + stdLang(k.saldo_seit), s > 0 ? 'plus' : '')),
+    el('div', { class: 'st-was' }, k.unvollstaendig_minuten > 0 ? stdDauer(k.unvollstaendig_minuten) + ' zählen noch nicht · ' : '',
       k.heute_rest > 0 ? 'Heute fehlen noch ' + stdDauer(k.heute_rest)
         : k.tage_offen > 0 ? (k.tage_offen === 1 ? '1 Tag offen' : k.tage_offen + ' Tage offen')
         : d.offene_vorschlaege > 0 ? (d.offene_vorschlaege === 1 ? '1 Vorschlag wartet auf dich' : d.offene_vorschlaege + ' Vorschläge warten auf dich')
-        : 'Alles verteilt'));
+        : d.minuten || k.woche_ist ? 'Alles verteilt' : 'Diese Woche ist noch nichts eingetragen'));
   return karte;
 }
 
@@ -1217,9 +1294,9 @@ function stundenKarte() {
 function stundenSatz() {
   const d = STD.d;
   if (!d || d.fehler || !d.kennzahlen?.soll_hinterlegt) return '';
-  const tage = d.tage.filter((t) => t.wochentag <= 5 && t.zustand !== 'frei');
+  const tage = d.tage.filter((t) => t.wochentag <= 5 && !stdLeer(t));
   const fertig = tage.filter((t) => t.zustand === 'fertig' || t.zustand === 'abwesend');
-  const offen = tage.filter((t) => t.zustand === 'offen' && t.tag <= d.heute);
+  const offen = tage.filter((t) => t.zustand === 'offen' && t.tag <= d.heute && (t.rest > 0 || !t.unvollstaendig));
   const name = (t) => STD_TAG[t.wochentag % 7];
   let ruhig = '', fett = '';
   if (fertig.length === tage.length && tage.length) ruhig = 'Die ganze Woche ist fertig.';
@@ -1229,11 +1306,14 @@ function stundenSatz() {
     ruhig = (fertig.length > 2 && fertig.every((t, i) => tage[i0 + i] === t)
       ? name(fertig[0]) + ' bis ' + name(fertig.at(-1))
       : fertig.slice(0, -1).map(name).join(', ') + ' und ' + name(fertig.at(-1))) + ' sind fertig.';
-  } else if (!offen.length) ruhig = tage.length ? 'Diese Woche liegt noch vor dir.' : 'In dieser Woche ist kein Arbeitstag.';
+  } else if (!offen.length) ruhig = tage.length ? 'Diese Woche liegt noch vor dir.'
+    : d.tage.some((t) => t.zustand === 'vor') ? 'In dieser Woche ist nichts eingetragen.' : 'In dieser Woche ist kein Arbeitstag.';
   const heute = offen.find((t) => t.tag === d.heute);
   if (heute) fett = heute.rest ? 'Heute fehlen noch ' + stdDauer(heute.rest) + '.' : 'Heute ist noch offen.';
   else if (offen.length === 1) fett = name(offen[0]) + (offen[0].rest ? ' fehlen noch ' + stdDauer(offen[0].rest) + '.' : ' ist noch offen.');
   else if (offen.length > 1) fett = offen.length + ' Tage sind noch offen.';
+  const unv = d.kennzahlen.unvollstaendig_minuten;
+  if (unv > 0) fett += (fett ? ' ' : '') + stdDauer(unv) + ' zählen noch nicht.';
   return el('span', { class: 'st-satz' }, ruhig, ruhig && fett ? ' ' : '', fett ? el('b', {}, fett) : '');
 }
 // Wochenwechsel: ‹ KW n · TT.–TT.MM. ›, davor „Diese Woche“, wenn eine andere Woche offen ist.
@@ -1249,31 +1329,127 @@ function stundenNav() {
     el('button', { class: 'st-pf', 'aria-label': 'Woche danach', title: 'Woche danach', onclick: () => stundenLade(stdPlus(d.woche_von, 7)) }, stdIco('rechts')));
 }
 
-// Der Tag als Länge: volle Breite = 600 Minuten. Farbig = bestätigt, blass = Vorschlag, schraffiert = Rest, Strich = Soll.
-function stdBalken(t) {
-  const bal = el('div', { class: 'st-bal' });
-  const zeit = t.zeilen.reduce((n, z) => n + z.minuten, 0);
-  const frei = Math.max((t.rest || 0) - (t.vorschlag || 0), 0);
-  const basis = Math.max(600, zeit + frei, t.soll || 0);
-  const pz = (m) => (100 * m / basis).toFixed(3) + '%';
-  if (t.zustand === 'abwesend') bal.append(el('i', { class: 'url', style: 'width:' + pz(t.soll || 0) }));
-  else if (t.zustand === 'kommt') bal.append(el('i', { class: 'plan', style: 'width:' + pz(t.soll || 0) }));
-  else {
-    for (const z of t.zeilen.filter((x) => x.status !== 'vorschlag')) bal.append(el('i', { style: 'width:' + pz(z.minuten) + ';background:' + stdFarbe(z) }));
-    for (const z of t.zeilen.filter((x) => x.status === 'vorschlag')) bal.append(el('i', { class: 'vor', style: 'width:' + pz(z.minuten) + ';background:' + stdFarbe(z) }));
-    if (frei > 0 && t.zustand === 'offen') bal.append(el('i', { class: 'rest', style: 'width:' + pz(frei) }));
-  }
-  if (t.soll > 0) bal.append(el('b', { class: 'soll' + (t.zustand === 'kommt' ? ' leise' : ''), style: 'left:' + pz(t.soll) }));
-  return bal;
+// ----- Zeitleiste: eine gemeinsame Achse für die Woche, je Tag eine Spur von Kommen bis Gehen, die Pause ist die Lücke -----
+// Arbeitsabschnitte eines Tages auf der Uhr (Minuten seit Mitternacht).
+function stdAbschnitte(t) {
+  if (!t.kommt || !t.geht) return [];
+  const k = stdMin(t.kommt), g = stdMin(t.geht), p = t.pause || 0, pa = t.pause_ab ? stdMin(t.pause_ab) : null;
+  return p > 0 && pa != null && pa > k && pa + p < g ? [[k, pa], [pa + p, g]] : [[k, g]];
 }
-// Die Zeilen eines Tages. handy = zweizeilig, Knopf unter dem Text; sonst Knopf in eigener Spalte.
-function stdZeilen(t, d, handy) {
-  const aus = [];
-  if (t.zustand === 'abwesend') {
-    aus.push(el('div', { class: 'st-zl leise' }, el('b', { class: 'st-d' }, stdDauer(t.soll)),
-      el('i', { class: 'st-p', style: 'background:rgba(28,28,26,.2)' }), el('div', { class: 'st-t' }, stdAbwesend(t))));
-    return aus;
+// Arbeitsminuten [von, bis) → Stücke auf der Uhr; was über die Pause läuft, wird geteilt.
+function stdStuecke(ab, von, bis) {
+  const aus = []; let n = 0;
+  ab.forEach(([a, b], i) => {
+    const s = Math.max(von, n), e = Math.min(bis, i === ab.length - 1 ? Infinity : n + b - a);
+    if (e > s) aus.push([a + s - n, a + e - n]);
+    n += b - a;
+  });
+  return aus;
+}
+function stdAchse(tage) {
+  let a = Infinity, b = -Infinity;
+  for (const t of tage) {
+    const ab = stdAbschnitte(t); if (!ab.length) continue;
+    const arbeit = ab.reduce((n, [x, y]) => n + y - x, 0), zeit = t.zeilen.reduce((n, z) => n + z.minuten, 0);
+    a = Math.min(a, ab[0][0]);
+    b = Math.max(b, ab.at(-1)[1] + Math.max(zeit - arbeit, (t.soll || 0) - arbeit, 0));
   }
+  if (a === Infinity) return { a: 480, b: 1080, k0: 480 };
+  const regel = tage.find((t) => t.standard && t.kommt); // Urlaub/Krank liegt dort, wo sonst der Regeltag liegt
+  return { a: Math.floor(a / 60) * 60, b: Math.ceil(b / 60) * 60, k0: regel ? stdMin(regel.kommt) : a };
+}
+function stdAchsenzeile(achse) {
+  const n = (achse.b - achse.a) / 60, aus = el('div', { class: 'st-achse', 'aria-hidden': 'true' });
+  for (let i = 0; i <= n; i++) aus.append(el('span', { class: i === 0 ? 'erst' : i === n ? 'letzt' : '', style: 'left:' + (100 * i / n).toFixed(3) + '%' }, String(achse.a / 60 + i)));
+  return aus;
+}
+function stdSpurFuellen(spur, t, achse, zeigeId) {
+  const stil = (von, bis) => 'left:' + (100 * (von - achse.a) / (achse.b - achse.a)).toFixed(3) + '%;width:' + (100 * (bis - von) / (achse.b - achse.a)).toFixed(3) + '%';
+  const neu = [];
+  if (t.zustand === 'abwesend') neu.push(el('i', { class: 'abw', style: stil(achse.k0, achse.k0 + (t.soll || 480)) }, stdAbwesend(t)));
+  else {
+    const ab = stdAbschnitte(t);
+    for (const [x, y] of ab) neu.push(el('i', { class: 'leer', style: stil(x, y) }));
+    let n = 0;
+    for (const z of ab.length ? t.zeilen : []) {
+      const teile = stdStuecke(ab, n, n + z.minuten); n += z.minuten;
+      teile.forEach(([x, y], i) => neu.push(el('i', { class: 'stk' + (z.status === 'vorschlag' ? ' vor' : stdFehlt(z) ? ' unv' : ''), 'data-id': z.id,
+        style: stil(x, y) + ';' + (z.status === 'vorschlag' ? 'color:' + stdFarbe(z) : stdFehlt(z) ? '' : 'background-color:' + stdFarbe(z)) },
+        i === teile.length - 1 ? el('b', { class: 'st-griff', 'data-id': z.id }) : null,
+        i === teile.length - 1 && z.id === zeigeId ? el('em', { class: 'st-schild' }, stdDauer(z.minuten)) : null)));
+    }
+    // Soll-Ende nur, wenn die Arbeitszeit abweicht.
+    if (ab.length && t.standard === false && t.soll > 0) {
+      const ende = stdStuecke(ab, 0, t.soll).at(-1)[1];
+      neu.push(el('b', { class: 'soll', title: 'Soll-Ende ' + stdDauer(ende), style: 'left:' + (100 * (ende - achse.a) / (achse.b - achse.a)).toFixed(3) + '%' }));
+    }
+  }
+  spur.replaceChildren(...neu);
+}
+// Rechte Kante eines Stücks ziehen: rastet in 15-Minuten-Schritten, höchstens bis der Rest des Tages verbraucht ist.
+function stdZiehStart(e, spur, t, d, achse) {
+  const griff = e.target.closest ? e.target.closest('.st-griff') : null;
+  if (!griff || STD.zieht || e.button > 0) return;
+  const z = t.zeilen.find((x) => x.id === griff.dataset.id); if (!z) return;
+  e.preventDefault();
+  const start = z.minuten, hoch = start + stdFrei(t), x0 = e.clientX;
+  const jeMinute = spur.getBoundingClientRect().width / (achse.b - achse.a);
+  STD.zieht = true; spur.classList.add('zieht');
+  try { spur.setPointerCapture(e.pointerId); } catch {}
+  stdSpurFuellen(spur, t, achse, z.id);
+  const zieh = (ev) => {
+    const m = Math.max(Math.min(Math.round((start + (ev.clientX - x0) / jeMinute) / 15) * 15, hoch), Math.min(15, start));
+    if (m === z.minuten) return;
+    z.minuten = m; stdSpurFuellen(spur, t, achse, z.id);
+  };
+  const ende = (schreiben) => {
+    spur.removeEventListener('pointermove', zieh); spur.removeEventListener('pointerup', los); spur.removeEventListener('pointercancel', ab);
+    document.removeEventListener('keydown', esc, true);
+    try { spur.releasePointerCapture(e.pointerId); } catch {}
+    STD.zieht = false;
+    const neu = z.minuten; z.minuten = start;
+    if (schreiben && neu !== start) stdDauerSetzen(t, z, neu, 0, d); else renderStunden();
+  };
+  const los = () => ende(true), ab = () => ende(false);
+  const esc = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); ende(false); } };
+  spur.addEventListener('pointermove', zieh); spur.addEventListener('pointerup', los); spur.addEventListener('pointercancel', ab);
+  document.addEventListener('keydown', esc, true);
+}
+function stdSpur(t, d, achse) {
+  const spur = el('div', { class: 'st-spur', 'data-tag': t.tag });
+  stdSpurFuellen(spur, t, achse);
+  spur.addEventListener('pointerdown', (e) => stdZiehStart(e, spur, t, d, achse));
+  return spur;
+}
+// Kleiner runder Knopf mit Strich-Icon; data-k hält den Tastaturfokus über das Neuzeichnen.
+function stdRund(icon, label, key, gesperrt, tun) {
+  return el('button', { class: 'st-rund', 'aria-label': label, title: label, 'data-k': key, disabled: gesperrt ? '' : null,
+    onclick: () => { STD.fokus = key; tun(); } }, stdIco(icon));
+}
+// Arbeitszeit als ein Satz; ein Klick klappt darunter die Zeile mit −/+ auf (kein Dialog).
+function stdArbeitszeit(t, d) {
+  if (!t.kommt || !t.geht || t.zustand === 'frei' || t.zustand === 'abwesend') return [];
+  const pa = t.pause_ab && stdAbschnitte(t).length === 2 ? stdMin(t.pause_ab) : null;
+  const satz = t.kommt + ' – ' + t.geht + (t.pause ? ' · Pause ' + (pa != null ? stdDauer(pa) + ' – ' + stdDauer(pa + t.pause) : stdDauer(t.pause)) : ' · ohne Pause');
+  if (t.zustand === 'vor') return [el('div', { class: 'st-az fest' }, satz)];
+  const key = 'az:' + t.tag, offen = STD.azOffen === t.tag;
+  const aus = [el('button', { class: 'st-az', 'data-k': key, 'aria-expanded': String(offen), title: 'Arbeitszeit ändern',
+    onclick: () => { STD.azOffen = offen ? null : t.tag; STD.fokus = key; renderStunden(); } },
+    el('span', {}, satz), t.standard ? el('i', {}, ' · wie immer') : null)];
+  if (!offen) return aus;
+  const k = stdMin(t.kommt), g = stdMin(t.geht), p = t.pause || 0, belegt = Math.max((t.gebucht || 0) + (t.vorschlag || 0), 15);
+  const gruppe = (name, wert, feld, min, weniger, mehr, wOk, mOk) => el('span', { class: 'st-azg' }, name + ' ', el('b', {}, stdDauer(wert)),
+    stdRund('minus', weniger, 'a:' + t.tag + ':' + feld + ':-', !wOk, () => stdZeitSetzen(t, feld, min - 15, d)),
+    stdRund('plus', mehr, 'a:' + t.tag + ':' + feld + ':+', !mOk, () => stdZeitSetzen(t, feld, min + 15, d)));
+  aus.push(el('div', { class: 'st-azp' },
+    gruppe('Kommen', k, 'kommt', k, 'Kommen früher', 'Kommen später', k >= 15, g - k - 15 - p >= belegt),
+    gruppe('Gehen', g, 'geht', g, 'Gehen früher', 'Gehen später', g - 15 - k - p >= belegt, g + 15 <= 1440),
+    gruppe('Pause', p, 'pause', p, 'Pause kürzer', 'Pause länger', p >= 15, g - k - p - 15 >= belegt && p + 15 <= 180)));
+  return aus;
+}
+// Die Zeilen eines Tages: Dauer · Punkt · Projekt · LPH — Satz, rechts in eigenen Spalten der Bestätigungsknopf und −/+.
+function stdZeilen(t, d) {
+  const aus = [], frei = stdFrei(t);
   const vor = t.zeilen.filter((z) => z.status === 'vorschlag');
   const knopf = (dunkel, text, fn, body) => el('button', { class: 'st-pille ' + (dunkel ? 'd' : 'h'),
     onclick: (e) => stundenKlick(e.currentTarget, fn, body) }, text);
@@ -1282,49 +1458,100 @@ function stdZeilen(t, d, handy) {
     const passt = istVor && z === vor.at(-1)
       ? knopf(true, vor.length > 1 ? 'Alle passen' : 'Passt', 'assistant_stunden_bestaetigen', { p_tag: t.tag }) : null;
     const name = z.intern || !z.projekt ? 'Intern' : z.projekt;
-    const text = el('div', { class: 'st-t', title: handy ? null : name + (z.lph ? ' · LPH ' + z.lph : '') + (z.satz ? ' — ' + z.satz : '') },
-      istVor ? el('span', { class: 'st-chip' }, 'Vorschlag') : null, name,
-      z.lph ? el('span', {}, ' · LPH ' + z.lph) : null,
-      z.satz ? (handy ? [el('br'), el('u', {}, z.satz)] : el('u', {}, ' — ' + z.satz)) : null,
-      handy && passt ? [el('br'), passt] : null);
-    aus.push(el('div', { class: 'st-zl' + (passt && !handy ? ' akt' : '') },
-      el('b', { class: 'st-d' }, z.dauer || stdDauer(z.minuten)),
-      el('i', { class: 'st-p', style: 'background:' + stdFarbe(z) + (istVor ? ';opacity:.45' : '') }),
-      text, passt && !handy ? el('div', { class: 'st-k' }, passt) : null));
+    const fehlt = z.fehlt || [];
+    const setze = (text, label, body) => el('button', { class: 'st-wahl', 'aria-label': label, title: label,
+      onclick: (e) => stundenKlick(e.currentTarget, 'assistant_stunden_setzen', { p_id: z.id, ...body }) }, text);
+    aus.push(el('div', { class: 'st-zl' + (fehlt.length ? ' unv' : ''), 'data-id': z.id },
+      el('b', { class: 'st-d' }, stdDauer(z.minuten)),
+      el('i', { class: 'st-p' + (istVor ? ' vor' : ''), style: (istVor ? 'color:' : 'background:') + stdFarbe(z) }),
+      el('div', { class: 'st-t', title: name + (z.lph ? ' · LPH ' + z.lph : '') + (z.satz ? ' — ' + z.satz : '') },
+        istVor ? el('span', { class: 'st-chip' }, 'Vorschlag') : null, name,
+        z.lph ? el('span', {}, ' · LPH ' + z.lph) : null,
+        z.satz ? el('u', {}, el('s', {}, ' — '), z.satz) : null),
+      passt ? el('div', { class: 'st-akt' }, passt) : null,
+      el('div', { class: 'st-pm' },
+        stdRund('minus', '15 Minuten weniger', 'z:' + z.id + ':-', z.minuten <= 15, () => stdDauerSetzen(t, z, Math.max(z.minuten - 15, 15), 400, d)),
+        stdRund('plus', '15 Minuten mehr', 'z:' + z.id + ':+', frei <= 0, () => stdDauerSetzen(t, z, z.minuten + Math.min(15, frei), 400, d))),
+      // Zweite Zeile: was fehlt, in Worten -- und was sich per Klick nachtragen lässt. Der Satz geht nur über Claude.
+      fehlt.length ? el('div', { class: 'st-fz' },
+        el('span', { class: 'st-rot' }, 'Es fehlt: ' + fehlt.map((f) => STD_FEHLT[f] || f).join(' · ')),
+        fehlt.includes('lph') ? el('span', { class: 'st-wahlen' }, [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => setze(String(n), 'Leistungsphase ' + n, { p_lph: n }))) : null,
+        fehlt.includes('leistungsart') ? el('span', { class: 'st-wahlen' }, setze('Grundleistung', 'Grundleistung', { p_besondere: false }),
+          setze('Besondere Leistung', 'Besondere Leistung', { p_besondere: true })) : null,
+        fehlt.includes('taetigkeit') ? el('span', { class: 'st-claude' }, '→ sag es Claude') : null) : null));
   }
-  // Rest des Tages: was nach Bestätigtem und Vorgeschlagenem noch frei ist. „auf Intern“ erst, wenn kein Vorschlag
-  // mehr offen ist -- der Server gäbe Intern sonst auch die Zeit des Vorschlags.
-  const frei = Math.max((t.rest || 0) - (t.vorschlag || 0), 0);
-  if (t.zustand === 'offen' && frei > 0) {
-    const intern = t.tag <= d.heute && !vor.length
-      ? knopf(false, 'auf Intern', 'assistant_stunden_tag', { p_tag: t.tag, p_zeilen: [{ projekt: 'intern', rest: true }] }) : null;
-    aus.push(el('div', { class: 'st-zl leise' + (intern && !handy ? ' akt' : '') },
+  // Rest des Tages mit „auf Intern“: nur, wo schon etwas steht, oder heute -- nicht an jedem leeren Tag.
+  if (t.zustand === 'offen' && frei > 0 && t.tag <= d.heute && (t.zeilen.length || t.tag === d.heute)) {
+    aus.push(el('div', { class: 'st-zl leise' },
       el('b', { class: 'st-d' }, stdDauer(frei)), el('i', { class: 'st-p ring' }),
-      el('div', { class: 'st-t' }, 'Rest des Tages', handy && intern ? [el('br'), intern] : null),
-      intern && !handy ? el('div', { class: 'st-k' }, intern) : null));
+      el('div', { class: 'st-t' }, 'Rest des Tages'),
+      el('div', { class: 'st-akt' }, knopf(false, 'auf Intern', 'assistant_stunden_tag', { p_tag: t.tag, p_zeilen: [{ projekt: 'intern', rest: true }] }))));
   }
   return aus;
 }
-// Zustand eines Tages in Worten: [Text, Klasse, mit Haken]
-function stdStand(t) {
-  if (t.zustand === 'abwesend') return ['zählt voll', '', false];
-  if (t.zustand === 'frei') return [t.feiertag || 'frei', '', false];
-  if (t.zustand === 'kommt') return ['geplant', '', false];
-  if (t.zustand === 'fertig') return ['fertig' + (t.mehr > 0 ? ' · +' + stdDauer(t.mehr) : ''), '', true];
-  return [t.rest ? stdDauer(t.rest) + ' offen' : 'offen', 'off', false];
+// Zustand eines Tages in Worten, als Zeilen [Text, Klasse, mit Haken]. Orange = Zeit fehlt, Rot = Angabe fehlt, sonst grau.
+function stdStand(t, d) {
+  if (t.zustand === 'abwesend') return [['zählt voll', '', false]];
+  if (stdLeer(t)) return [];
+  const unv = t.unvollstaendig > 0 ? [[stdDauer(t.unvollstaendig) + ' zählen noch nicht', 'rot', false]] : [];
+  if (t.zustand === 'kommt' || t.tag > d.heute) return [['geplant', '', false], ...unv];
+  if (t.zustand === 'fertig') return [['fertig' + (t.mehr > 0 ? ' · +' + stdDauer(t.mehr) : ''), '', true]];
+  return [...(t.rest > 0 ? [[stdDauer(t.rest) + ' offen', 'off', false]] : unv.length ? [] : [['offen', 'off', false]]), ...unv];
 }
-const stdSumme = (t) => (t.zustand === 'abwesend' || t.zustand === 'kommt' ? stdDauer(t.soll) : t.zustand === 'frei' && !t.gebucht ? '' : stdDauer(t.gebucht));
-function stdSag(handy) {
-  return el('div', { class: 'st-sag' }, stdIco('rede'), handy
-    ? el('span', {}, 'Du sagst es Claude: ', el('b', {}, '„sechs Stunden Wenzenbach, Baustelle“'))
-    : el('span', {}, 'Du sagst es Claude, zum Beispiel ', el('b', {}, '„Rest von heute Wenzenbach, Baustelle“'), ' oder ', el('b', {}, '„morgen bin ich im Urlaub“'), '.'));
+const stdSumme = (t) => (t.zustand === 'abwesend' || t.zustand === 'kommt' ? stdDauer(t.soll) : stdLeer(t) && !t.gebucht ? '–' : stdDauer(t.gebucht));
+const stdBlass = (t) => t.zustand === 'abwesend' || t.zustand === 'kommt' || stdLeer(t);
+function stdSag() {
+  return el('div', { class: 'st-sag' }, stdIco('rede'),
+    el('span', {}, 'Du sagst es Claude, zum Beispiel ', el('b', {}, '„Rest von heute Wenzenbach, Baustelle“'), ' oder ', el('b', {}, '„morgen bin ich im Urlaub“'), '.'));
 }
-const stdArbeitszeit = (t) => (t.kommt && t.geht && t.zustand !== 'frei' && t.zustand !== 'abwesend' ? t.kommt + ' – ' + t.geht : null);
-const stdPause = (t) => (t.pause != null && (t.zustand === 'offen' || t.zustand === 'fertig') ? 'Pause ' + stdDauer(t.pause) : null);
+// Mitte eines Tages: Zeitleiste, Arbeitszeit-Satz, Zeilen. Feiertage und freie Tage haben keine Spur.
+function stdMitte(t, d, achse) {
+  if (t.zustand === 'frei') return el('div', { class: 'st-mitte' }, el('div', { class: 'st-frei' }, t.feiertag || 'frei'));
+  const zeilen = stdZeilen(t, d);
+  return el('div', { class: 'st-mitte' }, stdSpur(t, d, achse), stdArbeitszeit(t, d), zeilen.length ? el('div', { class: 'st-zeilen' }, zeilen) : null);
+}
+// Monat zum Blättern: KW-Zeilen × Mo–Fr; ein Klick auf einen Tag springt in dessen Woche (der Monat bleibt stehen).
+function stdMonat(d) {
+  const erster = STD.monErster || d.monat.erster;
+  const m = STD.mon?.erster === erster ? STD.mon : d.monat.erster === erster ? d.monat : null;
+  const kal = el('div', { class: 'st-kal' }, el('span'), ['Mo', 'Di', 'Mi', 'Do', 'Fr'].map((n) => el('span', { class: 'kopf' }, n)));
+  const wochen = new Map();
+  for (const x of m?.tage || []) {
+    const mo = stdPlus(x.tag, 1 - stdWt(x.tag));
+    if (!wochen.has(mo)) wochen.set(mo, []);
+    wochen.get(mo)[stdWt(x.tag) - 1] = x;
+  }
+  const KLASSE = { fertig: 'f', offen: 'o', abwesend: 'a', frei: 'z0', vor: 'z0', kommt: 'z1' };
+  const WORT = { fertig: 'fertig', offen: 'offen', abwesend: 'abwesend', frei: 'frei', vor: 'ohne Eintrag', kommt: 'kommt noch' };
+  for (const [mo, zeile] of wochen) {
+    kal.append(el('span', { class: 'kw' + (mo === d.woche_von ? ' an' : '') }, String(stdKw(mo))));
+    for (let i = 0; i < 5; i++) {
+      const x = zeile[i];
+      const wort = x ? STD_TAG[i + 1] + ', ' + stdDatum(x.tag) + ' · ' + (x.feiertag || (x.zustand === 'abwesend' && x.art === 'krank' ? 'krank' : WORT[x.zustand] || '')) : '';
+      kal.append(x ? el('button', { class: (KLASSE[x.zustand] || 'z0') + (x.tag === d.heute ? ' h' : ''), 'data-tag': x.tag, title: wort, 'aria-label': wort,
+        onclick: () => { STD.monFest = true; stundenLade(x.tag); } }) : el('span'));
+    }
+  }
+  const hatFertig = (m?.tage || []).some((x) => x.zustand === 'fertig');
+  return el('div', { class: 'st-mon' },
+    el('div', { class: 'st-monk' },
+      el('button', { class: 'st-pf', 'aria-label': 'Monat davor', title: 'Monat davor', onclick: () => { stundenMonatLade(stdMonatPlus(erster, -1)); renderStunden(); } }, stdIco('links')),
+      el('h3', {}, STD_MONAT[+erster.slice(5, 7) - 1] + ' ' + erster.slice(0, 4)),
+      el('button', { class: 'st-pf', 'aria-label': 'Monat danach', title: 'Monat danach', onclick: () => { stundenMonatLade(stdMonatPlus(erster, 1)); renderStunden(); } }, stdIco('rechts')),
+      erster === d.heute.slice(0, 8) + '01' ? null
+        : el('button', { class: 'st-text', onclick: () => { stundenMonatLade(d.heute.slice(0, 8) + '01'); renderStunden(); } }, 'Heute')),
+    kal,
+    el('div', { class: 'st-monf' },
+      el('span', { class: m?.offen ? 'off' : '' }, !m ? 'Lade…' : m.offen ? (m.offen === 1 ? '1 Tag offen' : m.offen + ' Tage offen') : hatFertig ? 'alles fertig' : ''),
+      m?.minuten != null ? el('span', {}, stdDauer(m.minuten) + ' verteilt') : null),
+    el('div', { class: 'st-leg' }, el('span', {}, el('i', { class: 'f' }), 'fertig'), el('span', {}, el('i', { class: 'o' }), 'offen'),
+      el('span', {}, el('i', { class: 'a' }), 'abwesend')));
+}
 
 function renderStunden() {
-  const root = document.getElementById('stunden-root'); if (!root) return;
+  const root = document.getElementById('stunden-root'); if (!root || STD.zieht) return;
   const oben = root.scrollTop;
+  const fokus = STD.fokus || (root.contains(document.activeElement) ? document.activeElement.dataset.k : null);
   root.innerHTML = '';
   const d = STD.d;
   const zurueck = el('button', { class: 'st-pf st-zurueck', 'aria-label': 'Zurück zu Mein Dashboard', title: 'Zurück zu Mein Dashboard',
@@ -1334,88 +1561,59 @@ function renderStunden() {
       !d ? 'Lade…' : d.fehler || 'Für dich ist noch keine Arbeitszeit hinterlegt.'));
     return;
   }
-  const k = d.kennzahlen, tage = stdTage(d);
-  // Hinweiskasten: am heutigen Tag, sonst am ersten offenen Tag, in einer leeren Woche am ersten Arbeitstag.
-  const arbeit = tage.filter((t) => t.zustand !== 'frei' && t.zustand !== 'abwesend');
-  const sagTag = (arbeit.find((t) => t.tag === d.heute) || arbeit.find((t) => t.zustand === 'offen')
-    || (d.minuten ? null : arbeit[0]))?.tag;
+  const k = d.kennzahlen, tage = stdTage(d), achse = stdAchse(tage);
+  const rechts = (t) => [el('b', { class: stdBlass(t) ? 'leise' : '' }, stdSumme(t)),
+    ...stdStand(t, d).map(([stand, ton, haken]) => el('span', { class: ton }, haken ? stdIco('ok') : null, stand))];
 
   // --- breit: Wochenblatt links, schwarze Karte und Monat rechts ---
-  const blatt = el('div', { class: 'st-blatt' });
+  const blatt = el('div', { class: 'st-blatt' }, el('div', { class: 'st-tag kopf' }, el('div'), stdAchsenzeile(achse), el('div')));
   for (const t of tage) {
-    const [stand, ton, haken] = stdStand(t), summe = stdSumme(t), az = stdArbeitszeit(t), pause = stdPause(t);
-    blatt.append(el('div', { class: 'st-tag' + (t.tag === d.heute ? ' heute' : '') + (t.zustand === 'kommt' || t.zustand === 'frei' ? ' kommt' : '') + (t.zustand === 'frei' ? ' frei' : ''), 'data-tag': t.tag },
-      el('div', {},
+    blatt.append(el('div', { class: 'st-tag' + (t.tag === d.heute ? ' heute' : '') + (stdBlass(t) ? ' blass' : ''), 'data-tag': t.tag },
+      el('div', { class: 'st-wer' },
         el('div', { class: 'st-tn' }, STD_TAG[t.wochentag % 7], t.tag === d.heute ? el('em', {}, 'heute') : null),
-        el('div', { class: 'st-td' }, stdDatum(t.tag)),
-        az ? el('div', { class: 'st-az' }, az) : null,
-        pause ? el('div', { class: 'st-pz' }, pause + (t.standard ? ' · wie immer' : '')) : null),
-      t.zustand === 'frei' ? null : el('div', {}, stdBalken(t), stdZeilen(t, d, false), t.tag === sagTag ? stdSag(false) : null),
-      el('div', { class: 'st-su' },
-        summe ? el('b', { class: t.zustand === 'abwesend' ? 'leise' : '' }, summe) : null,
-        el('span', { class: ton }, haken ? stdIco('ok') : null, stand))));
+        el('div', { class: 'st-td' }, stdDatum(t.tag))),
+      stdMitte(t, d, achse),
+      el('div', { class: 'st-su' }, rechts(t))));
   }
-  const dunkel = (v) => (v.abwesend ? 'rgba(255,255,255,.3)' : v.intern ? '#A8A8A0' : projDot(v.projekt));
-  const basis = Math.max(k.soll_woche || 0, k.woche_ist || 0, 1), s = k.saldo;
+  const dunkel = (v) => (v.abwesend ? '#8A8A83' : v.intern ? '#A8A8A0' : projDot(v.projekt));
+  const s = k.saldo;
   const schw = el('div', { class: 'st-schw' },
     el('div', { class: 'st-l' }, stdDieseWoche(d) ? 'Diese Woche' : 'KW ' + d.kw),
     el('div', { class: 'st-g' }, stdDauer(k.woche_ist), k.soll_woche != null ? el('small', {}, 'von ' + stdDauer(k.soll_woche)) : null),
-    el('div', { class: 'st-wb' }, d.verteilung.map((v) => el('i', { style: 'width:' + (100 * v.minuten / basis).toFixed(3) + '%;background:' + dunkel(v) }))),
+    k.unvollstaendig_minuten > 0 ? el('div', { class: 'st-nz' }, stdDauer(k.unvollstaendig_minuten) + ' zählen noch nicht') : null,
     el('hr'),
     el('div', { class: 'st-l' }, s != null && s < 0 ? 'Minusstunden' : 'Überstunden'),
-    el('div', { class: 'st-zw' + (s == null || s === 0 ? ' null' : s < 0 ? ' minus' : '') },
+    el('div', { class: 'st-zw' + (s > 0 ? ' plus' : '') },
       el('b', {}, s == null ? '–' : (s > 0 ? '+' : s < 0 ? '−' : '') + stdDauer(Math.abs(s))),
       el('span', {}, s == null ? 'noch kein Stand' : 'Stand gestern · seit ' + stdLang(k.saldo_seit))),
     el('hr'),
-    el('div', { class: 'st-l', style: 'margin-bottom:6px' }, 'Wo die Woche hinging'),
-    d.verteilung.length ? d.verteilung.map((v) => el('div', { class: 'st-wo' },
+    el('div', { class: 'st-l' }, 'Wo die Woche hinging'),
+    el('div', { class: 'st-wos' }, d.verteilung.length ? d.verteilung.map((v) => el('div', { class: 'st-wo' },
       el('i', { class: 'st-p', style: 'background:' + dunkel(v) }), el('span', {}, v.projekt), el('b', {}, stdDauer(v.minuten))))
-      : el('div', { class: 'st-wo leer' }, el('i'), el('span', {}, 'Noch nichts verteilt.')));
-  // Monat: KW-Zeilen × Mo–Fr. Ein Klick auf ein Kästchen springt in dessen Woche.
-  const kal = el('div', { class: 'st-kal' }, el('span'), ['Mo', 'Di', 'Mi', 'Do', 'Fr'].map((n) => el('span', { class: 'kopf' }, n)));
-  const wochen = new Map();
-  for (const m of d.monat.tage) {
-    const mo = stdPlus(m.tag, 1 - stdWt(m.tag));
-    if (!wochen.has(mo)) wochen.set(mo, []);
-    wochen.get(mo)[stdWt(m.tag) - 1] = m;
-  }
-  const KLASSE = { fertig: 'f', offen: 'o', abwesend: 'a', frei: 'z0', kommt: 'z1' };
-  for (const [mo, zeile] of wochen) {
-    kal.append(el('span', { class: 'kw' }, String(stdKw(mo))));
-    for (let i = 0; i < 5; i++) {
-      const m = zeile[i];
-      kal.append(m ? el('i', { class: (KLASSE[m.zustand] || 'z0') + (m.tag === d.heute ? ' h' : ''),
-        title: STD_TAG[i + 1] + ', ' + stdDatum(m.tag), onclick: () => stundenLade(m.tag) }) : el('span'));
-    }
-  }
-  const mon = el('div', { class: 'st-mon' },
-    el('h3', {}, STD_MONAT[+d.monat.erster.slice(5, 7) - 1],
-      d.monat.offen ? el('span', {}, d.monat.offen === 1 ? '1 Tag offen' : d.monat.offen + ' Tage offen') : null),
-    kal,
-    el('div', { class: 'st-leg' }, el('span', {}, el('i', { class: 'f' }), 'fertig'), el('span', {}, el('i', { class: 'o' }), 'offen'),
-      el('span', {}, el('i', { class: 'a' }), 'abwesend')));
-  root.append(el('div', { class: 'st-inh' }, blatt, el('div', {}, schw, mon)));
+      : el('div', { class: 'st-wo leer' }, el('span', {}, 'Noch nichts verteilt.'))));
+  root.append(el('div', { class: 'st-inh' }, el('div', {}, blatt, stdSag()), el('div', {}, schw, stdMonat(d))));
 
-  // --- Handy (≤ 720 px, per CSS umgeschaltet): nur der gewählte Tag groß, darunter die Wochenleiste ---
+  // --- Handy (≤ 720 px, per CSS umgeschaltet): nur der gewählte Tag groß, darunter Wochenleiste und Monat ---
   if (!tage.some((t) => t.tag === STD.aktiv))
     STD.aktiv = (tage.find((t) => t.tag === d.heute) || tage.find((t) => t.zustand === 'offen') || tage[0]).tag;
   const t = tage.find((x) => x.tag === STD.aktiv);
-  const [stand, ton] = stdStand(t), az = stdArbeitszeit(t), pause = stdPause(t);
   root.append(el('div', { class: 'st-handy' },
     el('div', { class: 'st-hnav' }, zurueck, stundenNav()),
     el('div', { class: 'st-hk' }, el('h1', {}, t.tag === d.heute ? 'Heute' : STD_TAG[t.wochentag % 7]),
       el('p', {}, t.tag === d.heute ? STD_TAG[t.wochentag % 7] + ', ' + stdLang(t.tag) : stdLang(t.tag) + ' ' + t.tag.slice(0, 4))),
     el('div', { class: 'st-hb', 'data-tag': t.tag },
-      el('div', { class: 'st-ko' }, el('b', {}, stdSumme(t) || '–'),
-        t.anwesend && t.zustand !== 'abwesend' && t.zustand !== 'kommt' ? el('span', {}, 'von ' + stdDauer(t.anwesend)) : null,
-        el('em', { class: ton }, stand)),
-      az ? el('div', { class: 'st-az' }, az + (pause ? ' · ' + pause : '')) : null,
-      stdBalken(t), stdZeilen(t, d, true)),
+      el('div', { class: 'st-ko' }, el('b', { class: stdBlass(t) ? 'leise' : '' }, stdSumme(t)),
+        t.anwesend && !stdBlass(t) ? el('span', {}, 'von ' + stdDauer(t.anwesend)) : null,
+        el('em', {}, stdStand(t, d).map(([stand, ton]) => el('span', { class: ton }, stand)))),
+      t.zustand === 'frei' ? null : stdAchsenzeile(achse), stdMitte(t, d, achse)),
     el('div', { class: 'st-hw' }, tage.map((x) => el('button', { class: x.tag === STD.aktiv ? 'an' : '',
       onclick: () => { STD.aktiv = x.tag; renderStunden(); } }, STD_TAG[x.wochentag % 7].slice(0, 2),
-      el('b', {}, x.zustand === 'abwesend' ? stdAbwesend(x) : x.zustand === 'frei' && !x.gebucht ? 'frei' : x.zustand === 'kommt' ? '–' : stdDauer(x.gebucht))))),
-    stdSag(true)));
+      el('b', {}, x.zustand === 'abwesend' ? stdAbwesend(x) : x.zustand === 'frei' && !x.gebucht ? 'frei' : x.zustand === 'kommt' || x.zustand === 'vor' ? '–' : stdDauer(x.gebucht))))),
+    stdMonat(d), stdSag()));
   root.scrollTop = oben;
+  // Tastaturfokus über das Neuzeichnen halten (nur der sichtbare der beiden Aufbauten zählt).
+  if (fokus) [...root.querySelectorAll('[data-k="' + fokus + '"]')].find((b) => b.offsetParent !== null && !b.disabled)?.focus({ preventScroll: true });
+  STD.fokus = null;
 }
 // ---------- Ende Stunden ----------
 
