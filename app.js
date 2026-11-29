@@ -1101,7 +1101,7 @@ function radarBlock(b) {
 // STD.mon = der Monat im Monatskasten (blättert unabhängig von der Woche).
 const STD = { an: localStorage.getItem('gb_stunden_an') === '1', jetzt: null, jetztAm: 0, jetztLaedt: false,
   d: null, ziel: null, aktiv: null, laedt: 0, mon: null, monErster: null, monNr: 0, monFest: false,
-  azOffen: null, azFelder: {}, fokus: null, zieht: false, schreibt: 0, holt: 0 };
+  azOffen: null, azFelder: {}, fokus: null, zieht: false, schreibt: 0, holt: 0, detail: null };
 const STD_W = new Map(); // gesammelte Klicks: Schlüssel → Timer
 const STD_TAG = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
 const STD_MONAT = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -1133,6 +1133,44 @@ function stdKw(iso) {
 }
 // Dieselbe Farbe wie der Projektpunkt in der Seitenleiste (projDot über den Projektnamen); Intern ist neutral grau.
 const stdFarbe = (z) => (z.intern || !z.projekt ? '#6E6E67' : projDot(z.projekt));
+// Zwei verschiedene Projekte mit derselben Punktfarbe am selben Tag: das zweite, dritte … bekommt einen helleren bzw.
+// dunkleren Ton derselben Farbe (keine neue Farbe). Mehrere Zeilen desselben Projekts behalten ihren Ton.
+const stdHex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const stdMisch = (h, mit, anteil) => '#' + stdHex(h).map((c, i) => Math.round(c + (stdHex(mit)[i] - c) * anteil).toString(16).padStart(2, '0')).join('').toUpperCase();
+const STD_TON = [(h) => h, (h) => stdMisch(h, '#FFFFFF', .38), (h) => stdMisch(h, '#1C1C1A', .32), (h) => stdMisch(h, '#FFFFFF', .6)];
+function stdTagFarben(t) {
+  const jeFarbe = new Map(), aus = new Map();
+  for (const z of t.zeilen) {
+    const f = stdFarbe(z), name = z.intern || !z.projekt ? '' : z.projekt;
+    if (!jeFarbe.has(f)) jeFarbe.set(f, []);
+    const liste = jeFarbe.get(f);
+    if (!liste.includes(name)) liste.push(name);
+    aus.set(z.id, STD_TON[liste.indexOf(name) % STD_TON.length](f));
+  }
+  return aus;
+}
+const stdHell = (h) => { const [r, g, b] = stdHex(h).map((c) => { c /= 255; return c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+const stdKontrast = (a, b) => { const x = stdHell(a), y = stdHell(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+// Schrift im Stück: hell oder Tinte, je nachdem was besser lesbar ist. Reicht beides nicht für 4,5:1, bekommt die
+// Beschriftung ein eigenes Tintenschild.
+function stdSchrift(fuellung) {
+  const hell = stdKontrast(fuellung, '#FFFFFF'), dunkel = stdKontrast(fuellung, '#1C1C1A');
+  return Math.max(hell, dunkel) >= 4.5 ? { farbe: hell >= dunkel ? '#FFFFFF' : '#1C1C1A', schild: false } : { farbe: '#FFFFFF', schild: true };
+}
+const stdName = (z) => (z.intern || !z.projekt ? 'Intern' : z.projekt);
+const stdNummer = (z) => (z.intern || !z.projekt ? 'Intern' : (z.projekt.match(/\d{4}/) || [z.projekt.split(' ')[0]])[0]);
+// Lage einer Zeile auf der Uhr, wie sie sich aus der Reihenfolge ergibt: [[von, bis], …]
+function stdLage(t, z) {
+  const ab = stdAbschnitte(t); if (!ab.length) return [];
+  let n = 0;
+  for (const x of t.zeilen) { if (x === z) return stdStuecke(ab, n, n + x.minuten); n += x.minuten; }
+  return [];
+}
+function stdDetailWahl(id) {
+  STD.detail = STD.detail === id ? null : id;
+  STD.fokus = 'f:' + id;
+  renderStunden();
+}
 const stdDieseWoche = (d) => !!d && !d.fehler && d.heute >= d.woche_von && d.heute <= d.woche_bis;
 const stdAbwesend = (t) => (t.art === 'krank' ? 'Krank' : 'Urlaub');
 const stdLeer = (t) => t.zustand === 'frei' || t.zustand === 'vor';
@@ -1200,7 +1238,7 @@ async function stundenMonatLade(erster) {
 }
 function stundenOeffne(tag) {
   if (tag || !stdDieseWoche(STD.d)) STD.d = null; // keine fremde Woche aufblitzen lassen
-  STD.ziel = tag || null; STD.aktiv = null; STD.azOffen = null; STD.monErster = null;
+  STD.ziel = tag || null; STD.aktiv = null; STD.azOffen = null; STD.monErster = null; STD.detail = null;
   return wechsle('stunden', null, 'Stunden');
 }
 async function stundenKlick(knopf, fn, body) {
@@ -1371,11 +1409,21 @@ function stdSpurFuellen(spur, t, achse, zeigeId) {
     const ab = stdAbschnitte(t);
     for (const [x, y] of ab) neu.push(el('i', { class: 'leer', style: stil(x, y) }));
     let n = 0;
+    const farben = stdTagFarben(t);
     for (const z of ab.length ? t.zeilen : []) {
       const teile = stdStuecke(ab, n, n + z.minuten); n += z.minuten;
-      teile.forEach(([x, y], i) => neu.push(el('i', { class: 'stk' + (z.status === 'vorschlag' ? ' vor' : stdFehlt(z) ? ' unv' : ''), 'data-id': z.id,
-        style: stil(x, y) + ';' + (z.status === 'vorschlag' ? 'color:' + stdFarbe(z) : stdFehlt(z) ? '' : 'background-color:' + stdFarbe(z)) },
-        i === teile.length - 1 ? el('b', { class: 'st-griff', 'data-id': z.id }) : null,
+      const art = z.status === 'vorschlag' ? ' vor' : stdFehlt(z) ? ' unv' : '', ton = farben.get(z.id);
+      const schrift = art ? { farbe: '#1C1C1A', schild: false } : stdSchrift(ton);
+      const breit = teile.reduce((w, x, i) => (x[1] - x[0] > teile[w][1] - teile[w][0] ? i : w), 0); // die Beschriftung steht im breiteren Teil
+      const label = stdDauer(z.minuten) + ' · ' + stdName(z) + (z.lph ? ' · LPH ' + z.lph : '') + (art === ' vor' ? ', Vorschlag' : art ? ', zählt noch nicht' : '');
+      // Jedes Stück ist ein eigenes Feld: die Hülle .stk hat die genaue Breite der Minuten, das Feld darin lässt rechts 3 px Abstand.
+      teile.forEach(([x, y], i) => neu.push(el('i', { class: 'stk', 'data-id': z.id, style: stil(x, y) },
+        el('span', { class: 'st-feld' + art + (STD.detail === z.id ? ' gew' : ''), 'data-id': z.id, role: 'button', tabindex: i === 0 ? '0' : '-1',
+          'aria-label': label, 'aria-expanded': String(STD.detail === z.id), title: label, 'data-k': i === 0 ? 'f:' + z.id : null,
+          style: (art === ' vor' ? 'color:' + ton : art ? '' : 'background-color:' + ton + ';color:' + schrift.farbe) },
+          i === breit ? el('span', { class: 'st-ft' + (schrift.schild ? ' schild' : ''), style: art ? 'color:#1C1C1A' : null },
+            el('b', {}, stdDauer(z.minuten)), el('u', {}, ' · ' + stdNummer(z))) : null,
+          i === teile.length - 1 ? el('b', { class: 'st-griff', 'data-id': z.id }) : null),
         i === teile.length - 1 && z.id === zeigeId ? el('em', { class: 'st-schild' }, stdDauer(z.minuten)) : null)));
     }
     // Soll-Ende nur, wenn die Arbeitszeit abweicht.
@@ -1393,11 +1441,13 @@ function stdZiehStart(e, spur, t, d, achse) {
   const z = t.zeilen.find((x) => x.id === griff.dataset.id); if (!z) return;
   e.preventDefault();
   const start = z.minuten, hoch = start + stdFrei(t), x0 = e.clientX;
+  let weit = 0;
   const jeMinute = spur.getBoundingClientRect().width / (achse.b - achse.a);
   STD.zieht = true; spur.classList.add('zieht');
   try { spur.setPointerCapture(e.pointerId); } catch {}
   stdSpurFuellen(spur, t, achse, z.id);
   const zieh = (ev) => {
+    weit = Math.max(weit, Math.abs(ev.clientX - x0));
     const m = Math.max(Math.min(Math.round((start + (ev.clientX - x0) / jeMinute) / 15) * 15, hoch), Math.min(15, start));
     if (m === z.minuten) return;
     z.minuten = m; stdSpurFuellen(spur, t, achse, z.id);
@@ -1408,7 +1458,9 @@ function stdZiehStart(e, spur, t, d, achse) {
     try { spur.releasePointerCapture(e.pointerId); } catch {}
     STD.zieht = false;
     const neu = z.minuten; z.minuten = start;
-    if (schreiben && neu !== start) stdDauerSetzen(t, z, neu, 0, d); else renderStunden();
+    if (schreiben && neu !== start) stdDauerSetzen(t, z, neu, 0, d);
+    else if (schreiben && weit <= 3) stdDetailWahl(z.id); // nicht gezogen, nur geklickt
+    else renderStunden();
   };
   const los = () => ende(true), ab = () => ende(false);
   const esc = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); ende(false); } };
@@ -1419,6 +1471,14 @@ function stdSpur(t, d, achse) {
   const spur = el('div', { class: 'st-spur', 'data-tag': t.tag });
   stdSpurFuellen(spur, t, achse);
   spur.addEventListener('pointerdown', (e) => stdZiehStart(e, spur, t, d, achse));
+  spur.addEventListener('click', (e) => {
+    const feld = e.target.closest ? e.target.closest('.st-feld') : null;
+    if (feld && !e.target.closest('.st-griff')) stdDetailWahl(feld.dataset.id);
+  });
+  spur.addEventListener('keydown', (e) => {
+    const feld = e.target.closest ? e.target.closest('.st-feld') : null;
+    if (feld && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); stdDetailWahl(feld.dataset.id); }
+  });
   return spur;
 }
 // Kleiner runder Knopf mit Strich-Icon; data-k hält den Tastaturfokus über das Neuzeichnen.
@@ -1449,7 +1509,7 @@ function stdArbeitszeit(t, d) {
 }
 // Die Zeilen eines Tages: Dauer · Punkt · Projekt · LPH — Satz, rechts in eigenen Spalten der Bestätigungsknopf und −/+.
 function stdZeilen(t, d) {
-  const aus = [], frei = stdFrei(t);
+  const aus = [], frei = stdFrei(t), farben = stdTagFarben(t);
   const vor = t.zeilen.filter((z) => z.status === 'vorschlag');
   const knopf = (dunkel, text, fn, body) => el('button', { class: 'st-pille ' + (dunkel ? 'd' : 'h'),
     onclick: (e) => stundenKlick(e.currentTarget, fn, body) }, text);
@@ -1461,9 +1521,10 @@ function stdZeilen(t, d) {
     const fehlt = z.fehlt || [];
     const setze = (text, label, body) => el('button', { class: 'st-wahl', 'aria-label': label, title: label,
       onclick: (e) => stundenKlick(e.currentTarget, 'assistant_stunden_setzen', { p_id: z.id, ...body }) }, text);
-    aus.push(el('div', { class: 'st-zl' + (fehlt.length ? ' unv' : ''), 'data-id': z.id },
+    aus.push(el('div', { class: 'st-zl klick' + (fehlt.length ? ' unv' : '') + (STD.detail === z.id ? ' gew' : ''), 'data-id': z.id,
+      onclick: (e) => { if (!e.target.closest('button')) stdDetailWahl(z.id); } },
       el('b', { class: 'st-d' }, stdDauer(z.minuten)),
-      el('i', { class: 'st-p' + (istVor ? ' vor' : ''), style: (istVor ? 'color:' : 'background:') + stdFarbe(z) }),
+      el('i', { class: 'st-p' + (istVor ? ' vor' : ''), style: (istVor ? 'color:' : 'background:') + farben.get(z.id) }),
       el('div', { class: 'st-t', title: name + (z.lph ? ' · LPH ' + z.lph : '') + (z.satz ? ' — ' + z.satz : '') },
         istVor ? el('span', { class: 'st-chip' }, 'Vorschlag') : null, name,
         z.lph ? el('span', {}, ' · LPH ' + z.lph) : null,
@@ -1489,6 +1550,53 @@ function stdZeilen(t, d) {
   }
   return aus;
 }
+// Detail eines Eintrags: klappt unter der Spur auf, innerhalb des Tages. Alles, was zu dem Stück gehört, als ruhige Liste.
+function stdDetail(t, z, d) {
+  const frei = stdFrei(t), fehlt = z.fehlt || [], istVor = z.status === 'vorschlag', ton = stdTagFarben(t).get(z.id);
+  const lage = stdLage(t, z);
+  const zeile = (name, ...wert) => [el('div', { class: 'st-dl' }, name), el('div', { class: 'st-dw' }, ...wert)];
+  const setze = (text, label, an, key, body) => el('button', { class: 'st-wahl' + (an ? ' an' : ''), 'aria-label': label, 'aria-pressed': String(!!an), title: label, 'data-k': key,
+    onclick: (e) => stundenKlick(e.currentTarget, 'assistant_stunden_setzen', { p_id: z.id, ...body }) }, text);
+  const herkunft = { eingesprochen: 'über Claude eingetragen', board: 'im Board eingetragen' }[z.quelle] || z.quelle || '–';
+  return el('div', { class: 'st-detail', 'data-id': z.id },
+    zeile('Projekt', el('i', { class: 'st-p' + (istVor ? ' vor' : ''), style: (istVor ? 'color:' : 'background:') + ton }), el('b', {}, stdName(z))),
+    zeile('Uhrzeit', lage.length ? lage.map(([a, b]) => stdDauer(a) + ' – ' + stdDauer(b)).join(' und ') : '–',
+      lage.length ? el('span', { class: 'st-neben' }, ' rechnerisch, aus der Reihenfolge') : null),
+    zeile('Dauer', el('b', { class: 'st-dd' }, stdDauer(z.minuten)),
+      stdRund('minus', '15 Minuten weniger', 'd:' + z.id + ':-', z.minuten <= 15, () => stdDauerSetzen(t, z, Math.max(z.minuten - 15, 15), 400, d)),
+      stdRund('plus', '15 Minuten mehr', 'd:' + z.id + ':+', frei <= 0, () => stdDauerSetzen(t, z, z.minuten + Math.min(15, frei), 400, d))),
+    z.intern ? null : zeile('Leistungsphase', el('span', { class: 'st-wahlen' },
+      [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => setze(String(n), 'Leistungsphase ' + n, z.lph === n, 'l:' + z.id + ':' + n, { p_lph: n })))),
+    z.intern ? null : zeile('Leistungsart', el('span', { class: 'st-wahlen' },
+      setze('Grundleistung', 'Grundleistung', z.besondere_leistung === false, 'b:' + z.id + ':0', { p_besondere: false }),
+      setze('Besondere Leistung', 'Besondere Leistung', z.besondere_leistung === true, 'b:' + z.id + ':1', { p_besondere: true }))),
+    zeile('Was gemacht wurde', z.satz ? el('div', { class: fehlt.includes('taetigkeit') ? 'st-neben' : '' }, z.satz) : fehlt.includes('taetigkeit') ? null : '–',
+      fehlt.includes('taetigkeit') ? el('div', { class: 'st-rot' }, 'Das sagt noch nicht, was genau. Sag es Claude.') : null),
+    zeile('Zustand', istVor ? [el('span', {}, 'Vorschlag, noch nicht bestätigt'),
+        el('button', { class: 'st-pille d', onclick: (e) => stundenKlick(e.currentTarget, 'assistant_stunden_bestaetigen', { p_tag: t.tag }) }, 'Passt')]
+      : fehlt.length ? el('span', { class: 'st-rot' }, 'zählt noch nicht: es fehlt ' + fehlt.map((f) => STD_FEHLT[f] || f).join(' · '))
+      : el('span', { class: 'st-ok' }, stdIco('ok'), 'zählt')),
+    zeile('Herkunft', herkunft),
+    el('div', { class: 'st-dfuss' }, el('button', { class: 'st-text', 'data-k': 'x:' + z.id, onclick: async (e) => {
+      const knopf = e.currentTarget;
+      if (!await uiFrage(stdDauer(z.minuten) + ' ' + stdName(z) + ' entfernen?', { ok: 'Entfernen', gefahr: true })) return;
+      STD.detail = null;
+      stundenKlick(knopf, 'assistant_stunden_entfernen', { p_id: z.id, p_entfernen: true });
+    } }, 'Entfernen')));
+}
+// Stück und Zeile gehören zusammen: Überfahren oder Fokussieren des einen hebt das andere hervor.
+function stdPaaren(mitte) {
+  const zeige = (e, an) => {
+    const id = e.target.closest ? e.target.closest('.st-feld, .st-zl')?.dataset.id : null;
+    for (const x of mitte.querySelectorAll('.hin')) x.classList.remove('hin');
+    if (an && id) for (const x of mitte.querySelectorAll('.st-feld[data-id="' + id + '"], .st-zl[data-id="' + id + '"]')) x.classList.add('hin');
+  };
+  mitte.addEventListener('pointerover', (e) => zeige(e, true));
+  mitte.addEventListener('pointerleave', (e) => zeige(e, false));
+  mitte.addEventListener('focusin', (e) => zeige(e, true));
+  mitte.addEventListener('focusout', (e) => zeige(e, false));
+  return mitte;
+}
 // Zustand eines Tages in Worten, als Zeilen [Text, Klasse, mit Haken]. Orange = Zeit fehlt, Rot = Angabe fehlt, sonst grau.
 function stdStand(t, d) {
   if (t.zustand === 'abwesend') return [['zählt voll', '', false]];
@@ -1507,8 +1615,9 @@ function stdSag() {
 // Mitte eines Tages: Zeitleiste, Arbeitszeit-Satz, Zeilen. Feiertage und freie Tage haben keine Spur.
 function stdMitte(t, d, achse) {
   if (t.zustand === 'frei') return el('div', { class: 'st-mitte' }, el('div', { class: 'st-frei' }, t.feiertag || 'frei'));
-  const zeilen = stdZeilen(t, d);
-  return el('div', { class: 'st-mitte' }, stdSpur(t, d, achse), stdArbeitszeit(t, d), zeilen.length ? el('div', { class: 'st-zeilen' }, zeilen) : null);
+  const zeilen = stdZeilen(t, d), offen = t.zeilen.find((z) => z.id === STD.detail);
+  return stdPaaren(el('div', { class: 'st-mitte' }, stdSpur(t, d, achse), stdArbeitszeit(t, d),
+    offen ? stdDetail(t, offen, d) : null, zeilen.length ? el('div', { class: 'st-zeilen' }, zeilen) : null));
 }
 // Monat zum Blättern: KW-Zeilen × Mo–Fr; ein Klick auf einen Tag springt in dessen Woche (der Monat bleibt stehen).
 function stdMonat(d) {
@@ -1548,6 +1657,11 @@ function stdMonat(d) {
       el('span', {}, el('i', { class: 'a' }), 'abwesend')));
 }
 
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !STD.detail || STD.zieht || S.active?.typ !== 'stunden' || document.querySelector('.uidlg-karte')) return;
+  STD.fokus = 'f:' + STD.detail; STD.detail = null;
+  renderStunden();
+});
 function renderStunden() {
   const root = document.getElementById('stunden-root'); if (!root || STD.zieht) return;
   const oben = root.scrollTop;
