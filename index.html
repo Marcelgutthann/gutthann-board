@@ -906,14 +906,15 @@ a.vgvlnk{text-decoration:none;display:inline-flex;align-items:center;font-size:1
 .rbh:not(.klick){cursor:default}
 .rzleer{font-size:12px;color:#8A8A83;padding:8px 8px 12px}
 /* ---- Stunden (Migr. 306–308): Übersicht; eingetragen wird über Claude, hier nur Klicks in 15-Minuten-Schritten. ---- */
-/* Text in drei Graustufen: Tinte #1C1C1A · Nebentext #5F5F5A · Achse/Platzhalter #73736E.
+/* Runde 6: nur Balken je Tag. Eine Spalte, je Tag eine Zeile (Tag · Spur · Summe und Zustand); alles Weitere erst beim Aufklappen.
+   Text in drei Graustufen: Tinte #1C1C1A · Nebentext #5F5F5A · Achse/Platzhalter #73736E.
    Zwei Signalfarben, streng getrennt: Orange #B4560B = Zeit fehlt (nicht verteilt) · Rot #C93A2E = Angabe fehlt (zählt nicht).
    Grün nur für den „fertig“-Haken und Plusstunden. Flache Flächen, keine Schraffuren. */
 /* Karte in Mein Dashboard: schwarz, 400 px, drei Zahlen, ein Satz */
 .st-seite{display:flex;flex-direction:column;align-items:flex-end;gap:12px;width:400px;max-width:100%;padding-bottom:16px}
 .st-karte{width:100%;box-sizing:border-box;background:#1C1C1A;color:#F7F7F5;border-radius:18px;padding:20px 24px 16px;cursor:pointer;font-variant-numeric:tabular-nums}
 .st-karte:hover{background:#262623}
-.st-karte .st-l,.st-schw .st-l{font-size:11px;font-weight:600;color:#A8A8A0}
+.st-karte .st-l{font-size:11px;font-weight:600;color:#A8A8A0}
 .st-k3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:16px;margin-top:16px}
 .st-k .st-g{font-size:22px;font-weight:600;letter-spacing:-.02em;line-height:1;margin-top:8px}
 .st-k .st-s{font-size:11px;color:#A8A8A0;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:14px}
@@ -921,11 +922,16 @@ a.vgvlnk{text-decoration:none;display:inline-flex;align-items:center;font-size:1
 .st-was{font-size:12px;color:#A8A8A0;border-top:1px solid rgba(255,255,255,.11);margin-top:16px;padding-top:12px}
 /* Seitenleiste und Kopf */
 .row .zahl.st-fehlt{color:#B4560B;background:rgba(180,86,11,.10);font-variant-numeric:tabular-nums}
-.st-satz b{color:#1C1C1A;font-weight:600}
-.topbar .scope:has(.st-satz){flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.st-nav{display:flex;align-items:center;gap:2px;color:#5F5F5A;margin-left:auto}
+.topbar .st-nav{flex:1 1 auto}
+.st-nav{display:flex;align-items:center;gap:2px;color:#5F5F5A;min-width:0}
 .st-nav b{font-size:12.5px;font-weight:600;color:#1C1C1A;padding:0 6px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.st-nav .st-pille{margin:0 8px 0 0}
+.st-nav .st-pille{margin:0 0 0 8px}
+.st-nav .st-mk{margin-left:8px}
+.st-mk[aria-expanded="true"]{background:rgba(28,28,26,.07)}
+.st-kz{margin-left:auto;padding-left:12px;font-size:12.5px;color:#5F5F5A;font-variant-numeric:tabular-nums;white-space:nowrap}
+.st-kz b{padding:0}
+.st-sal{color:#1C1C1A;font-weight:600}
+.st-sal.plus{color:#1F7A3A}
 .st-nav ~ .callbtn{margin-left:8px}
 .st-pf{width:28px;height:28px;border-radius:9px;display:grid;place-items:center;color:#5F5F5A;flex:none}
 .st-pf:hover{background:rgba(28,28,26,.07);color:#1C1C1A}
@@ -941,50 +947,49 @@ a.vgvlnk{text-decoration:none;display:inline-flex;align-items:center;font-size:1
 .st-rund:disabled{opacity:.3;cursor:default;background:rgba(28,28,26,.07)}
 .st-rund .ico{width:12px;height:12px;margin:0}
 .st-karte:focus-visible,.st-pf:focus-visible,.st-pille:focus-visible,.st-wahl:focus-visible,.st-text:focus-visible,.st-rund:focus-visible,
-.st-az:focus-visible,.st-kal button:focus-visible,.st-hw button:focus-visible{outline:2px solid #1C1C1A;outline-offset:2px}
-/* Die Seite */
+.st-az:focus-visible,.st-kal button:focus-visible{outline:2px solid #1C1C1A;outline-offset:2px}
+/* Die Seite: eine Spalte, ruhige Höchstbreite, linksbündig */
 #stunden-root{flex:1;min-height:0;overflow:auto;padding:2px 26px 26px;font-size:13px;font-variant-numeric:tabular-nums}
-.st-leer{background:#fff;border-radius:18px;padding:24px;color:#5F5F5A;box-shadow:0 1px 2px rgba(22,19,15,.05)}
-.st-inh{display:grid;grid-template-columns:minmax(0,1fr) 316px;gap:16px;align-items:start}
-.st-handy,.st-hnav{display:none}
-/* Wochenblatt: drei Zonen mit festen Kanten -- links der Tag, Mitte Zeitleiste und Zeilen, rechts Summe und Zustand.
-   Jedes Ding steht genau einmal da: Dauer und Satz in der Zeile, Meldungen rechts am Tag, alles Weitere erst beim Aufklappen. */
-.st-blatt{background:#FFF;border-radius:18px;box-shadow:0 1px 2px rgba(22,19,15,.05);padding:0 24px}
-.st-tag{display:grid;grid-template-columns:104px minmax(0,1fr) 136px;column-gap:24px;padding:20px 0;border-top:1px solid rgba(28,28,26,.08)}
-.st-blatt > :first-child{border-top:none}
-.st-tag.flach{padding:12px 0}
-.st-tag.mitachse .st-wer,.st-tag.mitachse .st-su{margin-top:18px}
-.st-wer{padding-top:4px}
-.st-tn{font-size:13.5px;font-weight:600;letter-spacing:-.005em;display:flex;align-items:center;gap:8px;line-height:16px}
-.st-tn em{font-style:normal;font-size:10.5px;font-weight:700;background:#1C1C1A;color:#F7F7F5;border-radius:8px;padding:0 7px}
-.st-td{color:#5F5F5A;font-size:12px;margin-top:4px}
-.st-tag.blass .st-tn{color:#5F5F5A;font-weight:500}
-.st-tag.heute{background:#FAFAF8;margin:0 -24px;padding-left:24px;padding-right:24px}
-.st-tag.heute:last-child{border-radius:0 0 18px 18px}
-/* Leere Tage, an denen nichts zu tun ist, als eine schmale Zeile */
-.st-tag.st-grp{display:flex;align-items:baseline;gap:16px;width:100%;padding:12px 0;text-align:left;font-size:13px;border-radius:0}
-.st-grp .st-tn{color:#5F5F5A;font-weight:500}
+.st-leer{background:#fff;border-radius:18px;padding:24px;color:#5F5F5A;box-shadow:0 1px 2px rgba(22,19,15,.05);max-width:1040px}
+.st-inh{max-width:1040px}
+.st-hnav{display:none}
+.st-blatt{background:#FFF;border-radius:18px;box-shadow:0 1px 2px rgba(22,19,15,.05);padding:6px 24px}
+/* Je Tag eine Zeile mit drei festen Spalten: Tag · Spur · Summe und Zustand */
+.st-ak,.st-tk,.st-grp{display:grid;grid-template-columns:92px minmax(0,1fr) 196px;column-gap:24px;align-items:center}
+.st-ak{padding-top:8px}
+.st-tag,.st-grp{border-top:1px solid rgba(28,28,26,.07)}
+.st-blatt > :first-child,.st-ak + .st-tag{border-top:none}
+.st-tk{padding:11px 0;min-height:46px;border-radius:6px}
+.st-tk.klick{cursor:pointer}
+.st-tk:focus-visible,.st-grp:focus-visible,.st-zk:focus-visible{outline:2px solid #1C1C1A;outline-offset:-2px}
+.st-wer{display:flex;align-items:baseline;gap:8px;white-space:nowrap}
+.st-tn{font-size:13px;font-weight:500;min-width:20px}
+.st-td{color:#5F5F5A;font-size:12.5px}
+.st-wer em{font-style:normal;font-size:10px;font-weight:700;background:#1C1C1A;color:#F7F7F5;border-radius:8px;padding:1px 6px}
+.st-tag.heute .st-tn,.st-tag.offen .st-tn{font-weight:700}
+.st-tag.blass .st-tn{color:#5F5F5A}
+.st-grp{width:100%;padding:11px 0;min-height:44px;text-align:left;font-size:13px;border-radius:0}
+.st-grp .st-tn{color:#5F5F5A}
 .st-grt{color:#73736E;font-size:12.5px}
 .st-grp:hover .st-tn,.st-grp:hover .st-grt{color:#1C1C1A}
-.st-grp:focus-visible{outline:2px solid #1C1C1A;outline-offset:-2px}
-.st-su{text-align:right;white-space:nowrap;padding-top:4px}
-.st-su b{font-size:16px;font-weight:600;letter-spacing:-.01em;display:block;line-height:16px;margin-bottom:4px}
-.st-su b.leise,.st-ko b.leise{color:#73736E;font-weight:500}
-.st-su span{font-size:11.5px;color:#5F5F5A;display:flex;justify-content:flex-end;align-items:center;gap:4px;margin-top:4px}
-.st-su span .ico{width:13px;height:13px;margin:0;color:#2E8B46}
-.st-su .off,.st-ko .off,.st-monf .off{color:#B4560B;font-weight:600}
-.st-su .rot,.st-ko .rot{color:#C93A2E;font-weight:600}
+.st-su{display:flex;justify-content:flex-end;align-items:baseline;gap:8px;white-space:nowrap}
+.st-su b{font-size:14.5px;font-weight:600;letter-spacing:-.01em}
+.st-su b.leise{color:#73736E;font-weight:500}
+.st-su span{font-size:11.5px;color:#5F5F5A;display:inline-flex;align-items:center;gap:3px}
+.st-su span .ico{width:12px;height:12px;margin:0;color:#2E8B46}
+.st-su .off,.st-monf .off{color:#B4560B;font-weight:600}
+.st-su .rot{color:#C93A2E;font-weight:600}
 .st-rot{color:#C93A2E;font-weight:500}
 /* Zeitleiste: eine Achse für die Woche, je Tag eine Spur von Kommen bis Gehen; die Pause ist die Lücke */
-.st-achse{position:relative;height:14px;margin-bottom:4px}
+.st-achse{position:relative;height:14px}
 .st-achse span{position:absolute;top:0;transform:translateX(-50%);font-size:10px;line-height:14px;color:#73736E}
 .st-achse .erst{transform:none}
 .st-achse .letzt{transform:translateX(-100%)}
 .st-spur{position:relative;height:24px}
 .st-spur i{position:absolute;top:0;height:24px;font-style:normal}
-.st-spur .leer{top:8px;height:8px;border-radius:4px;background:rgba(28,28,26,.07);cursor:pointer}
+.st-spur .leer{top:8px;height:8px;border-radius:4px;background:rgba(28,28,26,.07)}
 /* Jedes Stück ist ein eigenes Feld: .stk hat die genaue Breite der Minuten, .st-feld darin lässt rechts 3 px Abstand */
-.st-feld{position:absolute;left:0;right:3px;top:0;bottom:0;border-radius:6px;cursor:pointer;display:flex;align-items:center}
+.st-feld{position:absolute;left:0;right:3px;top:0;bottom:0;border-radius:6px;display:flex;align-items:center}
 .st-feld.vor{background-color:#fff;box-shadow:inset 0 0 0 1.5px currentColor}
 .st-feld.unv{background-color:#fff;box-shadow:inset 0 0 0 1.5px #C93A2E}
 .st-feld.hin{filter:brightness(1.08)}
@@ -995,31 +1000,29 @@ a.vgvlnk{text-decoration:none;display:inline-flex;align-items:center;font-size:1
 .st-ft:empty{display:none}
 .st-spur .abw{background:#D9D9D4;color:#1C1C1A;font-size:10.5px;font-weight:600;line-height:24px;border-radius:6px;padding:0 8px;overflow:hidden}
 .st-spur .soll{position:absolute;top:-6px;height:5px;width:2px;margin-left:-1px;background:#1C1C1A;border-radius:1px}
+/* Ziehen an der Feldkante gibt es nur im aufgeklappten Tag (dort sitzt der Griff) */
 .st-griff{position:absolute;right:-4px;top:0;width:10px;height:24px;cursor:ew-resize;touch-action:none;z-index:2}
 .st-griff::after{content:'';position:absolute;left:1px;top:6px;width:2px;height:12px;border-radius:1px;background:currentColor;opacity:0}
 .st-spur:hover .st-griff::after,.st-spur.zieht .st-griff::after{opacity:.55}
 .st-spur.zieht{cursor:ew-resize}
 .st-schild{position:absolute;right:2px;bottom:30px;transform:translateX(50%);background:#1C1C1A;color:#F7F7F5;font-size:11px;font-weight:600;font-style:normal;line-height:1.4;padding:2px 7px;border-radius:7px;white-space:nowrap;z-index:3;pointer-events:none}
-/* Uhr am Ende der Spur: Arbeitszeit ändern. In Ruhe unsichtbar, damit an Regeltagen nichts Zusätzliches dasteht. */
-.st-uhr{position:absolute;top:2px;margin-left:2px;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;color:#73736E;opacity:0}
-.st-uhr .ico{width:14px;height:14px;margin:0}
-.st-tag:hover .st-uhr,.st-uhr:focus-visible,.st-uhr[aria-expanded="true"]{opacity:1}
-.st-uhr:hover,.st-uhr[aria-expanded="true"]{color:#1C1C1A;background:rgba(28,28,26,.07)}
-@media (hover:none){.st-uhr{opacity:1}}
-.st-frei{color:#5F5F5A;font-size:12.5px;line-height:16px;padding-top:4px}
-.st-az{margin-top:8px;font-size:12px;line-height:16px;color:#5F5F5A}
+.st-frei{color:#5F5F5A;font-size:12.5px}
+/* Aufgeklappter Tag: Arbeitszeit-Satz, darunter die einzeiligen Einträge -- über Spur- und Summenspalte */
+.st-tb{margin-left:116px;padding:0 0 14px}
+.st-az{display:block;font-size:12px;line-height:16px;color:#5F5F5A;text-align:left;border-radius:4px}
+.st-az span{border-bottom:1px dashed rgba(28,28,26,.3)}
+.st-az:hover span,.st-az[aria-expanded="true"] span{color:#1C1C1A;border-bottom-color:#1C1C1A}
 .st-azp{display:flex;flex-wrap:wrap;align-items:center;gap:8px 24px;margin-top:8px;font-size:12px;color:#5F5F5A}
 .st-azg{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .st-azg b{color:#1C1C1A;font-weight:600;min-width:34px}
-/* Zeilen: eine je Eintrag, einzeilig -- Dauer · Punkt · Kurzname · Satz · rechts LPH n */
-.st-zeilen{margin-top:12px}
+/* Einträge: einer je Zeile -- Dauer · Punkt · Kurzname · Satz · rechts LPH n */
+.st-zeilen{margin-top:10px}
 .st-zl{margin:0 -7.5px;border:1.5px solid transparent;border-radius:8px}
 .st-zl.klick .st-zk{cursor:pointer}
 .st-zl.hin,.st-zl.gew{background:rgba(28,28,26,.05)}
 .st-zl.unv{border-color:#C93A2E}
 .st-zl.unv + .st-zl,.st-zl + .st-zl.unv{margin-top:4px}
 .st-zk{display:grid;grid-template-columns:40px 8px minmax(0,1fr) auto auto;column-gap:10px;align-items:center;padding:4px 6px;line-height:20px;border-radius:6px}
-.st-zk:focus-visible{outline:2px solid #1C1C1A;outline-offset:-2px}
 .st-d{text-align:right;font-weight:600}
 .st-zl.unv .st-d{color:#5F5F5A;font-weight:500}
 .st-p{display:block;width:8px;height:8px;border-radius:2.5px}
@@ -1034,43 +1037,28 @@ a.vgvlnk{text-decoration:none;display:inline-flex;align-items:center;font-size:1
 .st-bl{font-weight:600}
 .st-zl.leise .st-d,.st-zl.leise .st-t{color:#5F5F5A;font-weight:500}
 .st-chip{flex:none;font-size:10px;font-weight:700;line-height:14px;padding:1px 7px;border-radius:9px;background:rgba(28,28,26,.07);color:#5F5F5A;align-self:center}
-/* Aufgeklappt: nur, was nicht schon in der Zeile steht -- Dauer ändern, Phase und Leistung, Entfernen */
-.st-auf{padding:2px 6px 8px 56px;display:grid;row-gap:8px;font-size:12px;line-height:20px}
-.st-ar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;min-width:0}
+/* Aufgeklappter Eintrag: höchstens drei Reihen -- Dauer · Phase und Leistung · Name, Herkunft, Entfernen */
+.st-auf{padding:2px 6px 8px 24px;display:grid;row-gap:8px;font-size:12px;line-height:20px}
+.st-ar{display:flex;align-items:center;gap:6px 14px;min-width:0}
 .st-ar > .st-rund + .st-rund{margin-left:-10px}
 .st-ar > .st-al{margin-right:-9px}
 .st-al{color:#5F5F5A;margin-right:5px}
 .st-ag{display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
 .st-wahl.zf{width:22px;height:22px;padding:0;border-radius:50%;font-size:11px;line-height:22px;text-align:center}
 .st-neben{color:#5F5F5A}
-.st-uz{margin-left:0}
-.st-wahlen{display:inline-flex;flex-wrap:wrap;gap:4px}
 .st-wahl.an,.st-wahl.an:hover{background:#1C1C1A;color:#F7F7F5}
 .st-af{margin-left:auto;display:inline-flex;align-items:center;gap:4px;color:#73736E;min-width:0}
 .st-af > span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.st-af .st-text{color:#5F5F5A;font-weight:500;margin-left:0;flex:none}
+.st-af .st-text{color:#5F5F5A;font-weight:500;flex:none}
 .st-af .st-text:hover{color:#1C1C1A}
-.st-sag{display:flex;gap:8px;align-items:flex-start;margin:16px 24px 0;font-size:12px;line-height:18px;color:#5F5F5A}
+.st-sag{display:flex;gap:8px;align-items:flex-start;margin:14px 24px 0;font-size:12px;line-height:18px;color:#5F5F5A}
 .st-sag .ico{width:16px;height:16px;margin:1px 0 0;flex:none}
 .st-sag b{color:#1C1C1A;font-weight:500}
-/* Rand: schwarze Karte, darunter der Monat */
-.st-schw{background:#1C1C1A;color:#F7F7F5;border-radius:18px;padding:20px 24px}
-.st-schw .st-g{font-size:28px;font-weight:600;letter-spacing:-.025em;margin-top:8px;line-height:1}
-.st-schw .st-g small{font-size:13px;font-weight:500;color:#A8A8A0;letter-spacing:0;margin-left:8px}
-.st-schw hr{border:none;border-top:1px solid rgba(255,255,255,.11);margin:16px 0}
-.st-zw{display:flex;align-items:baseline;gap:8px;margin-top:8px}
-.st-zw b{font-size:20px;font-weight:600;letter-spacing:-.02em}
-.st-zw.plus b{color:#8FD69B}
-.st-zw span{font-size:11.5px;color:#A8A8A0}
-.st-wos{margin-top:8px}
-.st-wo{display:grid;grid-template-columns:8px minmax(0,1fr) auto;align-items:center;column-gap:10px;padding:4px 0;font-size:12.5px}
-.st-wo span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.st-wo.leer{display:block;color:#A8A8A0}
-.st-wo b{font-weight:600}
-.st-mon{background:#FFF;border-radius:18px;box-shadow:0 1px 2px rgba(22,19,15,.05);padding:16px 24px 20px;margin-top:16px}
+/* Monat: nur auf Knopfdruck, als kleines Blatt über dem Wochenblatt */
+.st-mon{background:#FFF;border-radius:18px;box-shadow:0 1px 2px rgba(22,19,15,.05);padding:16px 24px 20px;margin-bottom:16px;width:316px;max-width:100%}
 .st-monk{display:flex;align-items:center;gap:2px;margin:0 -6px}
 .st-monk h3{font-size:13px;font-weight:600;min-width:116px;text-align:center}
-.st-text{margin-left:auto}
+.st-monk .st-text{margin-left:auto}
 .st-kal{display:grid;grid-template-columns:24px repeat(5,1fr);gap:6px;margin-top:12px;align-items:center}
 .st-kal .kopf{font-size:10.5px;color:#73736E;font-weight:600;text-align:center}
 .st-kal .kw{font-size:10.5px;color:#73736E}
@@ -1087,56 +1075,50 @@ a.vgvlnk{text-decoration:none;display:inline-flex;align-items:center;font-size:1
 .st-leg{display:flex;gap:12px;margin-top:8px;font-size:11px;color:#5F5F5A}
 .st-leg span{display:flex;align-items:center;gap:5px}
 .st-leg i{width:10px;height:10px;border-radius:3px;display:block}
-@media (max-width:1180px){.st-inh{grid-template-columns:minmax(0,1fr)}}
-/* Handy: nur der gewählte Tag groß, darunter Wochenleiste und Monat. Seitenleiste und Kopfleiste weichen. */
+/* Handy: dieselbe Liste, schmalere Spalten; Seitenleiste und Kopfleiste weichen, der Kopf steht über der Liste */
 @media (max-width:720px){
   body.st-offen #sidebar,body.st-offen #projside,body.st-offen #topbar{display:none}
-  #stunden-root{padding:0 0 24px}
-  .st-inh{display:none}
-  .st-handy{display:block}
-  .st-hnav{display:flex;align-items:center;padding:12px 12px 0}
-  .st-hk{padding:8px 16px 12px}
-  .st-hk h1{font-size:22px;font-weight:700;letter-spacing:-.02em}
-  .st-hk p{color:#5F5F5A;margin-top:4px}
-  .st-leer{margin:12px}
-  .st-hb{background:#fff;border-radius:18px;margin:0 12px;padding:16px;box-shadow:0 1px 2px rgba(22,19,15,.05)}
-  .st-ko{display:flex;align-items:baseline}
-  .st-ko b{font-size:24px;font-weight:600;letter-spacing:-.02em}
-  .st-ko > span{margin-left:8px;color:#5F5F5A}
-  .st-ko em{margin-left:auto;font-style:normal;color:#5F5F5A;text-align:right;display:flex;flex-direction:column;gap:2px}
-  .st-hb .st-mitte{margin-top:16px}
-  .st-hb .st-frei{margin-top:12px}
-  .st-hb .st-griff{right:-9px;width:20px}
-  .st-hb .st-griff::after{left:6px;opacity:.55}
-  .st-hb .st-achse,.st-hb .st-spur{margin-right:44px}
-  .st-hb .st-uhr{left:auto!important;right:-44px;top:-6px;width:36px;height:36px}
-  .st-hb .st-az{font-size:13px;margin-top:4px}
-  .st-hb .st-azp{gap:8px 16px;font-size:13px}
-  .st-hb .st-zeilen{margin-top:0}
-  .st-hb .st-zl{margin:0 -6px}
-  .st-hb .st-zk{grid-template-columns:40px 8px minmax(0,1fr) auto;align-items:start;font-size:14px;line-height:22px;padding:8px 6px}
-  .st-hb .st-zk > .st-p{margin-top:7px}
-  .st-hb .st-t{flex-wrap:wrap;gap:0 8px}
-  .st-hb .st-sz{white-space:normal;overflow:visible;flex-basis:100%}
-  .st-hb .st-akt{grid-column:3;grid-row:2;justify-self:start;margin-top:6px}
-  .st-hb .st-re{grid-column:4;grid-row:1;font-size:12.5px}
-  .st-hb .st-auf{padding:4px 6px 10px;font-size:13px;row-gap:10px}
-  .st-hb .st-ag{flex-wrap:wrap;white-space:normal;gap:4px}
-  .st-hb .st-ag + .st-ag{margin-left:0}
-  .st-hb .st-ag .st-al{flex-basis:100%}
-  .st-hb .st-wahl.zf{width:36px;height:36px;line-height:36px;font-size:13px}
-  .st-hb .st-af{margin-left:0;flex-wrap:wrap}
-  .st-hb .st-text{min-height:36px}
-  .st-hb .st-rund{width:36px;height:36px}
-  .st-hb .st-rund .ico{width:14px;height:14px}
-  .st-hb .st-pille,.st-hb .st-wahl{font-size:13px;min-width:36px;min-height:36px;border-radius:18px}
-  .st-hw{display:flex;gap:6px;margin:16px 12px 0}
-  .st-hw button{flex:1;min-width:0;background:#fff;border-radius:12px;padding:8px 0;text-align:center;font-size:11px;color:#5F5F5A;font-weight:600}
-  .st-hw button b{display:block;font-size:13px;color:#1C1C1A;margin-top:4px}
-  .st-hw .an{background:#1C1C1A;color:#A8A8A0}
-  .st-hw .an b{color:#F7F7F5}
-  .st-handy .st-mon{margin:16px 12px 0}
-  .st-handy .st-sag{margin:16px 16px 0;font-size:13px}
+  #stunden-root{padding:0 12px 24px}
+  .st-hnav{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:8px 0 10px}
+  .st-hnav .st-nav{display:contents}
+  .st-hnav .st-nav > b{font-size:13.5px;font-weight:600;color:#1C1C1A;white-space:nowrap;margin-right:auto}
+  .st-hnav .st-kz{margin-left:auto;padding:0 4px 0 12px;font-size:13px}
+  .st-hnav .st-pf,.st-hnav .st-text,.st-hnav .st-pille{min-width:36px;min-height:36px;margin:0}
+  .st-hnav .st-pille,.st-hnav .st-mk{font-size:12.5px}
+  .st-leer{margin:12px 0}
+  .st-blatt{padding:4px 14px}
+  .st-ak,.st-tk,.st-grp{grid-template-columns:62px minmax(0,1fr) auto;column-gap:10px}
+  .st-wer{gap:5px}
+  .st-td{font-size:11.5px}
+  .st-wer em{display:none}
+  .st-su{flex-direction:column;align-items:flex-end;gap:0;min-width:44px}
+  .st-su b{line-height:16px}
+  .st-su span{font-size:10.5px;line-height:13px}
+  .st-tk{padding:8px 0}
+  .st-tb{margin-left:0;padding-bottom:12px}
+  .st-az{font-size:13px;min-height:36px}
+  .st-azp{gap:8px 16px;font-size:13px}
+  .st-zk{grid-template-columns:40px 8px minmax(0,1fr) auto;align-items:start;font-size:14px;line-height:22px;padding:8px 6px}
+  .st-zk > .st-p{margin-top:7px}
+  .st-t{flex-wrap:wrap;gap:0 8px}
+  .st-sz{white-space:normal;overflow:visible;flex-basis:100%}
+  .st-akt{grid-column:3;grid-row:2;justify-self:start;margin-top:6px}
+  .st-re{grid-column:4;grid-row:1;font-size:12.5px}
+  .st-auf{padding:4px 6px 10px;font-size:13px;row-gap:10px}
+  .st-ar{flex-wrap:wrap}
+  .st-ag{flex-wrap:wrap;white-space:normal;gap:4px}
+  .st-ag .st-al{flex-basis:100%}
+  .st-af{margin-left:0;flex-wrap:wrap}
+  .st-text{min-height:36px}
+  .st-rund{width:36px;height:36px}
+  .st-rund .ico{width:14px;height:14px}
+  .st-tb .st-pille,.st-wahl{font-size:13px;min-width:36px;min-height:36px;border-radius:18px}
+  .st-wahl.zf{width:36px;height:36px;line-height:36px;font-size:13px}
+  .st-kal button{height:36px}
+  .st-mon .st-pf{min-width:36px;min-height:36px}
+  .st-griff{right:-9px;width:20px}
+  .st-griff::after{left:6px;opacity:.55}
+  .st-sag{margin:14px 6px 0;font-size:13px}
 }
 /* ---- Ende Stunden ---- */
 .rausw{background:#FBFBFA;border-radius:18px;padding:20px 22px 16px;width:min(860px,94vw);max-height:88vh;display:flex;flex-direction:column;box-shadow:0 18px 60px rgba(28,28,26,.28)}
@@ -1163,7 +1145,7 @@ a.vgvlnk{text-decoration:none;display:inline-flex;align-items:center;font-size:1
 .rausw-ok{background:#1C1C1A;color:#F7F7F5;font-size:12.5px;font-weight:600;padding:8px 18px;border-radius:18px}
 .rausw-ok:hover{background:#33332F}
 </style>
-<link rel="stylesheet" href="dashboard.scoped.css?v=mx236aw2">
+<link rel="stylesheet" href="dashboard.scoped.css?v=mx24hkd8">
 <style>
 /* Einbettung des Projekt-Dashboards in die Board-Huelle. Die Dashboard-Styles
    sind auf #dash-root gekapselt, hier steht nur, wie der Container sitzt. */
@@ -1265,8 +1247,8 @@ body.fokus #sidebar,body.fokus #projside,body.fokus #topbar{display:none!importa
 </div>
 <div id="drawer-root"></div>
 <div id="ctx-root"></div>
-<script src="app.js?v=mx236aw2"></script>
-<script src="vergabe-uebersicht.js?v=mx236aw2"></script>
-<script type="module" src="dashboard.js?v=mx236aw2"></script>
+<script src="app.js?v=mx24hkd8"></script>
+<script src="vergabe-uebersicht.js?v=mx24hkd8"></script>
+<script type="module" src="dashboard.js?v=mx24hkd8"></script>
 </body>
 </html>
