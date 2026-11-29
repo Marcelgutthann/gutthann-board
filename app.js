@@ -1085,6 +1085,124 @@ function radarBlock(b) {
   return box;
 }
 
+// ---------- Meine Stunden (Migr. 306, 29.11.2026) ----------
+// Marcel: „Wie kriegt der Mitarbeiter seine Informationen am einfachsten da rein?" Eine Zeile tippen
+// (oder es Claude sagen), Projekt und Phase löst die Datenbank auf. Kein Raster, kein Speichern-Knopf.
+// Probephase: sichtbar nur, wer das Board einmal mit ?stunden=1 geöffnet hat (bleibt im Browser gemerkt).
+// Fürs ganze Büro freischalten = diese Zeile auf true setzen.
+const STD_AN = new URLSearchParams(location.search).has('stunden') ? (localStorage.setItem('gb_stunden', '1'), true) : localStorage.getItem('gb_stunden') === '1';
+const STD = { d: null, aktiv: null, laedt: false };
+const stdDauer = (m) => Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0');
+const stdPlus = (iso, n) => { const t = new Date(iso + 'T12:00:00'); t.setDate(t.getDate() + n); return t.toISOString().slice(0, 10); };
+const STD_TAGE = ['mo', 'di', 'mi', 'do', 'fr', 'sa', 'so'];
+const stdTagName = (iso) => ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][new Date(iso + 'T12:00:00').getDay()] + ' ' + iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.';
+// „3h Hemau, Details Treppenhaus" · „1:30 intern, IT-Themen" · „gestern 45 min Bogen LPH 8, Jour fixe"
+// Vor dem ersten Komma stehen Dauer, Tag, Phase und Projekt; dahinter der Satz dazu.
+function stdLies(text, d) {
+  const k = text.indexOf(',');
+  let kopf = ' ' + (k < 0 ? text : text.slice(0, k)).trim() + ' ';
+  const erg = {}; const satz = k < 0 ? '' : text.slice(k + 1).trim();
+  let m;
+  if ((m = /\s(\d{1,2}):(\d{2})\s*(?:h|std)?\s/i.exec(kopf))) erg.p_minuten = +m[1] * 60 + +m[2];
+  else if ((m = /\s(\d{1,3})\s*(?:min|minuten)\s/i.exec(kopf))) erg.p_minuten = +m[1];
+  else if ((m = /\s(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:h|std|stunden?)\s/i.exec(kopf))) erg.p_minuten = Math.round(parseFloat(m[1].replace(',', '.')) * 60);
+  if (m) kopf = kopf.replace(m[0], ' ');
+  if ((m = /\slph\s*(\d)\s/i.exec(kopf))) { erg.p_lph = +m[1]; kopf = kopf.replace(m[0], ' '); }
+  if ((m = /\s(heute|gestern|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|mo|di|mi|do|fr|sa|so)\s/i.exec(kopf))) {
+    const w = m[1].toLowerCase();
+    erg.p_tag = w === 'heute' ? d.heute : w === 'gestern' ? stdPlus(d.heute, -1) : stdPlus(d.woche_von, STD_TAGE.indexOf(w.slice(0, 2)));
+    kopf = kopf.replace(m[0], ' ');
+  }
+  if (kopf.trim()) erg.p_projekt = kopf.trim();
+  if (satz) erg.p_satz = satz;
+  return erg;
+}
+async function stundenLade(tag) {
+  if (STD.laedt) return;
+  STD.laedt = true;
+  const d = await restRpc('assistant_stunden_woche', tag ? { p_tag: tag } : {}).catch(() => ({ fehler: 'Stunden konnten nicht geladen werden.' }));
+  STD.laedt = false; STD.d = d;
+  if (!d.fehler && (!STD.aktiv || STD.aktiv < d.woche_von || STD.aktiv > d.woche_bis))
+    STD.aktiv = d.heute >= d.woche_von && d.heute <= d.woche_bis ? d.heute : stdPlus(d.woche_von, 4);
+  const box = document.getElementById('rstd'); if (box) stundenZeichne(box);
+}
+async function stundenRuf(fn, body) {
+  const r = await restRpc(fn, body).catch(() => ({ fehler: 'Netzwerkfehler' }));
+  if (r.fehler) { uiHinweis(r.fehler + (r.hinweis ? ' — ' + r.hinweis : '')); return null; }
+  await stundenLade(STD.d?.woche_von);
+  return r;
+}
+function stundenZeichne(box) {
+  const hatteFokus = document.activeElement?.classList?.contains('rstd-ein');
+  box.innerHTML = '';
+  const d = STD.d;
+  if (!d || d.fehler) {
+    box.append(el('div', { class: 'rbh' }, el('span', { class: 'rbt' }, 'Meine Stunden')),
+      el('div', { class: 'rzleer' }, d ? d.fehler : 'Lade…'));
+    return;
+  }
+  const woche = (n) => () => stundenLade(stdPlus(d.woche_von, n));
+  box.append(el('div', { class: 'rbh' },
+    el('span', { class: 'rbt' }, 'Meine Stunden · KW ' + d.kw),
+    el('span', { class: 'rstd-nav' },
+      el('button', { title: 'Woche davor', onclick: woche(-7) }, '‹'),
+      el('button', { title: 'Woche danach', onclick: woche(7) }, '›'),
+      d.heute < d.woche_von || d.heute > d.woche_bis ? el('button', { onclick: () => stundenLade() }, 'Diese Woche') : null),
+    el('span', { class: 'rbn' }, stdDauer(d.minuten))));
+  const ein = el('input', { class: 'rstd-ein', 'aria-label': 'Stunden eintragen',
+    placeholder: stdTagName(STD.aktiv) + ' eintragen, z. B. „3h Hemau, Details Treppenhaus“ oder „1:30 intern, IT“',
+    onkeydown: async (e) => {
+      if (e.key !== 'Enter' || !ein.value.trim()) return;
+      const p = stdLies(ein.value, d);
+      if (!p.p_tag) p.p_tag = STD.aktiv;
+      ein.disabled = true;
+      const r = await stundenRuf('assistant_stunden_setzen', p);
+      if (r) { STD.aktiv = r.zeile.tag; uiHinweis(stdDauer(r.zeile.minuten) + ' auf ' + (r.zeile.projekt || 'Intern')
+        + (r.lph_angenommen ? ' · LPH ' + r.zeile.lph + ' angenommen' : '') + ' eingetragen', 'ok'); }
+      const neu = document.querySelector('#rstd .rstd-ein');
+      if (neu) { if (!r) neu.value = ein.value; neu.focus(); }
+      ein.disabled = false;
+    } });
+  box.append(ein);
+  for (const t of d.tage) {
+    const wochenende = [6, 0].includes(new Date(t.tag + 'T12:00:00').getDay());
+    if (wochenende && !t.minuten) continue;
+    const offen = t.zeilen.some((z) => z.status === 'vorschlag');
+    box.append(el('div', { class: 'rstd-tag' + (t.tag === STD.aktiv ? ' aktiv' : ''),
+      onclick: () => { STD.aktiv = t.tag; stundenZeichne(box); box.querySelector('.rstd-ein')?.focus(); } },
+      el('span', { class: 'rstd-tn' }, stdTagName(t.tag) + (t.tag === d.heute ? ' · heute' : '')),
+      offen ? el('button', { class: 'rstd-ok', onclick: (e) => { e.stopPropagation(); stundenRuf('assistant_stunden_bestaetigen', { p_tag: t.tag }); } }, 'Passt') : null,
+      el('span', { class: 'rstd-ts' }, t.minuten ? stdDauer(t.minuten) : '')));
+    for (const z of t.zeilen) {
+      const kurz = z.intern ? 'intern' : ((z.projekt.match(/\d{4}/) || [z.projekt])[0] + (z.lph ? ' LPH ' + z.lph : ''));
+      box.append(el('div', { class: 'rz', title: 'Zum Ändern anklicken', onclick: async () => {
+        const neu = await uiEingabe('Zeile ändern', z.dauer + ' ' + kurz + (z.satz ? ', ' + z.satz : ''));
+        if (neu === null || !neu.trim()) return;
+        const p = stdLies(neu, d);
+        if (p.p_projekt === (kurz.split(' LPH ')[0])) delete p.p_projekt;
+        await stundenRuf('assistant_stunden_setzen', { ...p, p_id: z.id });
+      } },
+        el('span', { class: 'rstd-d' }, z.dauer),
+        el('div', {},
+          el('div', { class: 'rzt' }, z.status === 'vorschlag' ? el('span', { class: 'rchip rueck' }, 'Vorschlag') : null,
+            (z.intern ? 'Intern' : z.projekt) + (z.lph ? ' · LPH ' + z.lph : '')),
+          z.satz ? el('div', { class: 'rzm' }, z.satz) : null),
+        el('button', { class: 'rstd-x', title: 'Zeile entfernen', onclick: async (e) => {
+          e.stopPropagation();
+          if (!await uiFrage(z.dauer + ' ' + (z.intern ? 'Intern' : z.projekt) + ' entfernen?', { ok: 'Entfernen', gefahr: true })) return;
+          await stundenRuf('assistant_stunden_entfernen', { p_id: z.id, p_entfernen: true });
+        } }, '×')));
+    }
+  }
+  if (hatteFokus) box.querySelector('.rstd-ein')?.focus();
+}
+function stundenBereich() {
+  const box = el('div', { class: 'rbereich fest rstd', id: 'rstd' });
+  stundenZeichne(box);
+  stundenLade(STD.d && !STD.d.fehler ? STD.d.woche_von : null); // jedes Mal frisch: Claude kann inzwischen eingetragen haben
+  return box;
+}
+
 function renderRadar() {
   const root = document.getElementById('radar-root'); if (!root) return;
   root.innerHTML = '';
@@ -1155,6 +1273,7 @@ function renderRadar() {
         ? 'Nichts, was dir selbst gehört.'
         : 'Dir hat gerade niemand etwas zugewiesen.')));
   }
+  if (STD_AN) root.append(stundenBereich()); // oben: das Feld, das man täglich braucht, darf nicht unter der Aufgabenliste verschwinden
   root.append(gfest);
 
   if (!gewaehlt.length) {
