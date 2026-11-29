@@ -122,14 +122,33 @@ function uiEingabe(text, vorbelegt, opt) {
   });
 }
 
+// Meldungen unten stapeln statt übereinanderlegen (11.11.2026): neue Meldung unten, ältere rücken hoch,
+// höchstens drei sichtbar. Mit der Maus darüber bleibt der ganze Stapel stehen, damit man zu Ende lesen kann.
+function uiToastZeigen(t, ms) {
+  let s = document.getElementById('uitoast-stapel');
+  if (!s) {
+    s = document.createElement('div'); s.id = 'uitoast-stapel';
+    s.addEventListener('mouseenter', () => { s.dataset.halt = '1'; });
+    s.addEventListener('mouseleave', () => { delete s.dataset.halt; });
+    document.body.appendChild(s);
+  }
+  s.appendChild(t);
+  while (s.children.length > 3) s.firstElementChild.remove();
+  let rest = ms;
+  const takt = setInterval(() => {
+    if (!t.isConnected) return clearInterval(takt);
+    if (s.dataset.halt) return;
+    rest -= 200;
+    if (rest <= 0) { clearInterval(takt); t.classList.add('weg'); setTimeout(() => t.remove(), 400); }
+  }, 200);
+}
 // Kurze Meldung unten. Bleibt liegen, bis sie von selbst geht oder angeklickt wird.
 function uiHinweis(text, art) {
   const t = document.createElement('div');
   t.className = 'uitoast' + (art === 'ok' ? ' ok' : '');
   t.textContent = String(text ?? '');
   t.onclick = () => t.remove();
-  document.body.appendChild(t);
-  setTimeout(() => { t.classList.add('weg'); setTimeout(() => t.remove(), 400); }, art === 'ok' ? 2600 : 5400);
+  uiToastZeigen(t, art === 'ok' ? 2600 : 5400);
 }
 window.uiFrage = uiFrage; window.uiEingabe = uiEingabe; window.uiHinweis = uiHinweis;
 
@@ -214,8 +233,7 @@ function uiRueckgaengig(text, protokollId, danach) {
     if (r?.fehler) uiHinweis(r.fehler); else uiHinweis('Zurückgeholt: „' + r.name + '“', 'ok');
     if (danach) await danach();
   });
-  document.body.appendChild(t);
-  setTimeout(() => { t.classList.add('weg'); setTimeout(() => t.remove(), 400); }, 9000);
+  uiToastZeigen(t, 9000);
 }
 window.uiLoeschFenster = uiLoeschFenster; window.uiRueckgaengig = uiRueckgaengig;
 
@@ -3807,7 +3825,7 @@ async function renderDashMarkt(wrap) {
     chips.append(c);
   }
   chips.append(el('button', { class: 'mchip neu', onclick: async () => {
-    const name = (window.prompt('Name des neuen Filters:', `Filter ${marktZ.liste.length + 1}`) || '').trim();
+    const name = ((await uiEingabe('Name des neuen Filters:', `Filter ${marktZ.liste.length + 1}`)) || '').trim();
     if (!name) return;
     const neu = await restFilter('POST', '', [{ name, kriterien: k, position: marktZ.liste.length + 1 }]).catch(() => null);
     marktZ.liste = null; if (neu && neu[0]) marktZ.aktiv = neu[0].id;
