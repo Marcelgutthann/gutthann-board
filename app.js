@@ -1091,7 +1091,7 @@ function radarBlock(b) {
 // Probephase: sichtbar nur, wer das Board einmal mit ?stunden=1 geöffnet hat (bleibt im Browser gemerkt).
 // Fürs ganze Büro freischalten = diese Zeile auf true setzen.
 const STD_AN = new URLSearchParams(location.search).has('stunden') ? (localStorage.setItem('gb_stunden', '1'), true) : localStorage.getItem('gb_stunden') === '1';
-const STD = { d: null, aktiv: null, laedt: false };
+const STD = { d: null, aktiv: null, laedt: false, offen: false };
 const stdDauer = (m) => Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0');
 const stdPlus = (iso, n) => { const t = new Date(iso + 'T12:00:00'); t.setDate(t.getDate() + n); return t.toISOString().slice(0, 10); };
 const STD_TAGE = ['mo', 'di', 'mi', 'do', 'fr', 'sa', 'so'];
@@ -1137,20 +1137,23 @@ function stundenZeichne(box) {
   box.innerHTML = '';
   const d = STD.d;
   if (!d || d.fehler) {
-    box.append(el('div', { class: 'rbh' }, el('span', { class: 'rbt' }, 'Meine Stunden')),
-      el('div', { class: 'rzleer' }, d ? d.fehler : 'Lade…'));
+    box.append(el('div', { class: 'rstd-kopf' }, el('span', { class: 'rstd-t' }, 'Meine Stunden')),
+      el('div', { class: 'rstd-notiz' }, d ? d.fehler : 'Lade…'));
     return;
   }
+  const k = d.kennzahlen || {};
+  const dieseWoche = d.heute >= d.woche_von && d.heute <= d.woche_bis;
   const woche = (n) => () => stundenLade(stdPlus(d.woche_von, n));
-  box.append(el('div', { class: 'rbh' },
-    el('span', { class: 'rbt' }, 'Meine Stunden · KW ' + d.kw),
+  box.append(el('div', { class: 'rstd-kopf' },
+    el('span', { class: 'rstd-t' }, 'Meine Stunden'),
+    el('span', { class: 'rstd-kw' }, 'KW ' + d.kw),
     el('span', { class: 'rstd-nav' },
+      dieseWoche ? null : el('button', { onclick: () => stundenLade() }, 'Diese Woche'),
       el('button', { title: 'Woche davor', onclick: woche(-7) }, '‹'),
-      el('button', { title: 'Woche danach', onclick: woche(7) }, '›'),
-      d.heute < d.woche_von || d.heute > d.woche_bis ? el('button', { onclick: () => stundenLade() }, 'Diese Woche') : null),
-    el('span', { class: 'rbn' }, stdDauer(d.minuten))));
+      el('button', { title: 'Woche danach', onclick: woche(7) }, '›'))));
   const ein = el('input', { class: 'rstd-ein', 'aria-label': 'Stunden eintragen',
-    placeholder: stdTagName(STD.aktiv) + ' eintragen, z. B. „3h Hemau, Details Treppenhaus“ oder „1:30 intern, IT“',
+    title: 'Dauer, Projekt, dann nach dem Komma was du gemacht hast. Beispiele: „3h Hemau, Details Treppenhaus“ · „1:30 intern, IT“ · „gestern 45 min Bogen LPH 8, Jour fixe“',
+    placeholder: stdTagName(STD.aktiv) + ' · z. B. „3h Hemau, Details“',
     onkeydown: async (e) => {
       if (e.key !== 'Enter' || !ein.value.trim()) return;
       const p = stdLies(ein.value, d);
@@ -1159,14 +1162,36 @@ function stundenZeichne(box) {
       const r = await stundenRuf('assistant_stunden_setzen', p);
       if (r) { STD.aktiv = r.zeile.tag; uiHinweis(stdDauer(r.zeile.minuten) + ' auf ' + (r.zeile.projekt || 'Intern')
         + (r.lph_angenommen ? ' · LPH ' + r.zeile.lph + ' angenommen' : '') + ' eingetragen', 'ok'); }
+      const box2 = document.getElementById('rstd'); if (r && box2) stundenZeichne(box2);
       const neu = document.querySelector('#rstd .rstd-ein');
       if (neu) { if (!r) neu.value = ein.value; neu.focus(); }
       ein.disabled = false;
     } });
   box.append(ein);
+
+  // Drei Zahlen. Farbe steckt nur in der Zahl, und nur beim Saldo.
+  const zahl = (wert, label, sub, ton) => el('div', { class: 'rstd-k' + (ton ? ' ' + ton : '') },
+    el('div', { class: 'l' }, label), el('div', { class: 'z' }, wert), el('div', { class: 's' }, sub || ' '));
+  const s = k.saldo;
+  box.append(el('div', { class: 'rstd-ks' },
+    zahl(stdDauer(k.heute_minuten || 0), 'Heute',
+      k.soll_heute ? 'von ' + stdDauer(k.soll_heute) : k.soll_hinterlegt ? 'kein Arbeitstag' : ''),
+    zahl(stdDauer(d.minuten), dieseWoche ? 'Diese Woche' : 'KW ' + d.kw, k.soll_woche ? 'von ' + stdDauer(k.soll_woche) : ''),
+    zahl(s == null ? '–' : (s > 0 ? '+' : s < 0 ? '−' : '') + stdDauer(Math.abs(s)),
+      s != null && s < 0 ? 'Minusstunden' : 'Überstunden',
+      s == null ? (k.soll_hinterlegt ? 'ab dem zweiten Tag' : 'Soll-Zeit fehlt') : 'seit ' + k.saldo_seit.slice(8, 10) + '.' + k.saldo_seit.slice(5, 7) + '.',
+      s == null || s === 0 ? '' : s < 0 ? 'minus' : 'plus')));
+  const notiz = [
+    k.tage_ohne ? (k.tage_ohne === 1 ? '1 Tag' : k.tage_ohne + ' Tage') + ' ohne Eintrag' : null,
+    k.projekt_anteil != null ? k.projekt_anteil + ' % Projektzeit' : null,
+    d.offene_vorschlaege ? (d.offene_vorschlaege === 1 ? '1 Vorschlag' : d.offene_vorschlaege + ' Vorschläge') + ' offen' : null,
+  ].filter(Boolean).join(' · ');
+  if (notiz) box.append(el('div', { class: 'rstd-notiz' }, notiz));
+
+  // Eingeklappt steht nur der gewählte Tag da; „Ganze Woche“ klappt alle Tage auf.
   for (const t of d.tage) {
     const wochenende = [6, 0].includes(new Date(t.tag + 'T12:00:00').getDay());
-    if (wochenende && !t.minuten) continue;
+    if (STD.offen ? (wochenende && !t.minuten && t.tag !== STD.aktiv) : (t.tag !== STD.aktiv || !t.zeilen.length)) continue;
     const offen = t.zeilen.some((z) => z.status === 'vorschlag');
     box.append(el('div', { class: 'rstd-tag' + (t.tag === STD.aktiv ? ' aktiv' : ''),
       onclick: () => { STD.aktiv = t.tag; stundenZeichne(box); box.querySelector('.rstd-ein')?.focus(); } },
@@ -1183,7 +1208,7 @@ function stundenZeichne(box) {
         await stundenRuf('assistant_stunden_setzen', { ...p, p_id: z.id });
       } },
         el('span', { class: 'rstd-d' }, z.dauer),
-        el('div', {},
+        el('div', { class: 'rstd-w' },
           el('div', { class: 'rzt' }, z.status === 'vorschlag' ? el('span', { class: 'rchip rueck' }, 'Vorschlag') : null,
             (z.intern ? 'Intern' : z.projekt) + (z.lph ? ' · LPH ' + z.lph : '')),
           z.satz ? el('div', { class: 'rzm' }, z.satz) : null),
@@ -1194,10 +1219,12 @@ function stundenZeichne(box) {
         } }, '×')));
     }
   }
+  box.append(el('button', { class: 'rstd-mehr', onclick: () => { STD.offen = !STD.offen; stundenZeichne(box); } },
+    STD.offen ? 'Nur den Tag zeigen' : 'Ganze Woche zeigen'));
   if (hatteFokus) box.querySelector('.rstd-ein')?.focus();
 }
 function stundenBereich() {
-  const box = el('div', { class: 'rbereich fest rstd', id: 'rstd' });
+  const box = el('div', { class: 'rstd', id: 'rstd' });
   stundenZeichne(box);
   stundenLade(STD.d && !STD.d.fehler ? STD.d.woche_von : null); // jedes Mal frisch: Claude kann inzwischen eingetragen haben
   return box;
@@ -1253,8 +1280,10 @@ function renderRadar() {
     'Frist ist verstrichen', 'alert',
     springe((k) => k.ueberfaellig)));
   kopf.append(kpis);
-  kopf.append(el('button', { class: 'rwahlbtn', onclick: () => radarAuswahlDialog() },
-    ico('settings'), 'Dashboard konfigurieren'));
+  const wahl = el('button', { class: 'rwahlbtn', onclick: () => radarAuswahlDialog() },
+    ico('settings'), 'Dashboard konfigurieren');
+  // Meine Stunden: kleine schwarze Karte oben rechts unter dem Knopf (Marcels Skizze 29.11.).
+  kopf.append(STD_AN ? el('div', { class: 'rseite' }, wahl, stundenBereich()) : wahl);
   root.append(kopf);
 
   const fest = bloecke.filter((b) => b.fest);
@@ -1273,7 +1302,6 @@ function renderRadar() {
         ? 'Nichts, was dir selbst gehört.'
         : 'Dir hat gerade niemand etwas zugewiesen.')));
   }
-  if (STD_AN) root.append(stundenBereich()); // oben: das Feld, das man täglich braucht, darf nicht unter der Aufgabenliste verschwinden
   root.append(gfest);
 
   if (!gewaehlt.length) {
