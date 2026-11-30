@@ -1165,6 +1165,8 @@ const stdHex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const stdMisch = (h, mit, anteil) => '#' + stdHex(h).map((c, i) => Math.round(c + (stdHex(mit)[i] - c) * anteil).toString(16).padStart(2, '0')).join('').toUpperCase();
 const STD_TON = [(h) => h, (h) => stdMisch(h, '#FFFFFF', .38), (h) => stdMisch(h, '#1C1C1A', .32), (h) => stdMisch(h, '#FFFFFF', .6)];
 function stdTagFarben(t) {
+  // Farben gelten für die ganze Woche (stdWochenFarben): zwei Projekte sehen nie gleich aus.
+  if (STD.farben) return new Map(t.zeilen.map((z) => [z.id, z.intern || !z.projekt ? '#6E6E67' : STD.farben.get(z.projekt) || stdFarbe(z)]));
   const jeFarbe = new Map(), aus = new Map();
   for (const z of t.zeilen) {
     const f = stdFarbe(z), name = z.intern || !z.projekt ? '' : z.projekt;
@@ -1535,6 +1537,131 @@ function stdSpur(t, d, achse) {
   });
   return spur;
 }
+// ----- Woche als Spalten (Runde 7, 30.11.2026): auf breitem Bildschirm steht die Woche wie ein Kalender da --
+// fünf Spalten, die Zeit läuft von oben nach unten auf einer gemeinsamen Stundenachse, jeder Eintrag ist ein Block.
+// Schmal (bis 720 px) bleibt es bei einer Zeile je Tag.
+const stdBreit = () => window.matchMedia('(min-width:721px)').matches;
+// Jedes Projekt der Woche hat seine eigene Farbe: die des Projektpunkts in der Seitenleiste, und wenn die schon ein
+// anderes Projekt der Woche trägt, die nächste freie.
+function stdWochenFarben(d) {
+  const aus = new Map(), belegt = new Set();
+  for (const t of d.tage || []) for (const z of t.zeilen || []) {
+    if (z.intern || !z.projekt || aus.has(z.projekt)) continue;
+    let f = projDot(z.projekt);
+    if (belegt.has(f)) f = PROJ_DOTS.find((p) => !belegt.has(p)) || f;
+    belegt.add(f); aus.set(z.projekt, f);
+  }
+  return aus;
+}
+function stdBlockTon(ton) {
+  let f = ton;
+  for (let i = 0; i < 6 && stdSchrift(f).schild; i++) f = stdMisch(f, '#1C1C1A', .08);
+  return f;
+}
+// Höhe einer Stunde im Raster: so, dass die Woche ohne Scrollen auf den Bildschirm passt (44 bis 64 px).
+const stdStundePx = (root, stunden) => Math.max(44, Math.min(64, Math.floor((Math.max(root.clientHeight, window.innerHeight - 90) - 150) / stunden)));
+const stdKann = (t) => !!(t.kommt && t.geht) && t.zustand !== 'abwesend' && t.zustand !== 'frei';
+function stdSpalte(t, d, achse, y, spalte) {
+  const spur = el('div', { class: 'st-spur v', 'data-tag': t.tag, style: 'grid-column:' + spalte + ';height:' + y(achse.b) + 'px' });
+  for (let m = achse.a + 60; m < achse.b; m += 60) spur.append(el('b', { class: 'lin', style: 'top:' + y(m) + 'px' })); // Stundenlinien
+  const lage = (a, b) => 'top:' + y(a) + 'px;height:' + Math.max(y(b) - y(a), 0) + 'px';
+  if (t.zustand === 'abwesend') spur.append(el('i', { class: 'abw', style: lage(achse.k0, achse.k0 + (t.soll || 480)) }, stdAbwesend(t)));
+  else if (t.zustand !== 'frei') {
+    const ab = stdAbschnitte(t), farben = stdTagFarben(t), tagOffen = STD.tagOffen === t.tag;
+    // Die helle Bahn zeigt die Arbeitszeit nur dort, wo schon etwas steht oder noch etwas fehlt; leere Tage bleiben leer.
+    if (!stdLeer(t) && t.zustand !== 'kommt') for (const [a, b] of ab) spur.append(el('i', { class: 'leer', style: lage(a, b) }));
+    let n = 0;
+    for (const z of ab.length ? t.zeilen : []) {
+      const teile = stdStuecke(ab, n, n + z.minuten); n += z.minuten;
+      const fehlt = z.fehlt || [];
+      const art = z.status === 'vorschlag' ? ' vor' : fehlt.length ? ' unv' : '', ton = farben.get(z.id), fuell = stdBlockTon(ton);
+      const gross = teile.reduce((w, x, i) => (x[1] - x[0] > teile[w][1] - teile[w][0] ? i : w), 0); // die Beschriftung steht im größeren Teil
+      const hinweis = [fehlt.includes('taetigkeit') ? 'was genau?' : null, fehlt.includes('lph') ? 'Phase?' : null, fehlt.includes('leistungsart') ? 'Leistungsart?' : null].filter(Boolean).join(' · ');
+      const label = stdDauer(z.minuten) + ' · ' + stdKurz(z) + (z.lph ? ' · Leistungsphase ' + z.lph : '') + (z.satz ? ' · ' + z.satz : '') + (art === ' vor' ? ' (Vorschlag)' : art ? ' (es fehlen Angaben)' : '');
+      teile.forEach(([a, b], i) => {
+        const h = y(b) - y(a) - 2; // Höhe des Blocks; darunter bleiben 2 px Abstand
+        const platz = Math.floor((h - 10 - 17 - (hinweis ? 16 : 0)) / 15); // Zeilen, die der Satz bekommen kann
+        const innen = i !== gross || h < 22 ? null : [
+          el('span', { class: 'st-kk' }, el('span', { class: 'st-ft' }, stdKurz(z)),
+            hinweis && h < 44 ? el('span', { class: 'st-kh' }, hinweis) : el('span', { class: 'st-kd' }, stdDauer(z.minuten))),
+          z.satz && platz >= 1 ? el('span', { class: 'st-ks', style: '-webkit-line-clamp:' + platz }, z.satz) : null,
+          hinweis && h >= 44 ? el('span', { class: 'st-kh' }, hinweis) : null];
+        spur.append(el('i', { class: 'stk', 'data-id': z.id, style: lage(a, b) },
+          el('span', { class: 'st-feld' + art + (tagOffen && STD.detail === z.id ? ' gew' : ''), 'data-id': z.id, role: 'button', tabindex: i === 0 ? '0' : '-1',
+            'aria-label': label, title: label, 'data-b': 'z:' + z.id,
+            style: art === ' vor' ? 'color:' + ton : art ? '' : 'background-color:' + fuell + ';color:' + stdSchrift(fuell).farbe }, innen)));
+      });
+    }
+  }
+  spur.addEventListener('click', (e) => {
+    const feld = e.target.closest ? e.target.closest('.st-feld') : null;
+    if (feld) stdDetailWahl(feld.dataset.id); else if (stdKann(t)) stdTagWahl(t.tag);
+  });
+  spur.addEventListener('keydown', (e) => {
+    const feld = e.target.closest ? e.target.closest('.st-feld') : null;
+    if (feld && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); stdDetailWahl(feld.dataset.id); }
+  });
+  return spur;
+}
+function stdSpalten(d, tage, root) {
+  // Die Achse reicht nur so weit wie die Tage, an denen etwas steht oder fehlt.
+  const mit = tage.filter((t) => t.zeilen.length || (t.zustand === 'offen' && t.tag <= d.heute));
+  let achse = stdAchse(tage);
+  if (mit.length) {
+    let a = Infinity, b = -Infinity;
+    for (const t of mit) {
+      const ab = stdAbschnitte(t); if (!ab.length) continue;
+      const arbeit = ab.reduce((n, [x, y]) => n + y - x, 0), zeit = t.zeilen.reduce((n, z) => n + z.minuten, 0);
+      a = Math.min(a, ab[0][0]); b = Math.max(b, ab.at(-1)[1] + Math.max(zeit - arbeit, 0));
+    }
+    if (a !== Infinity) achse = { a: Math.floor(a / 60) * 60, b: Math.ceil(b / 60) * 60, k0: achse.k0 };
+  }
+  const std = (achse.b - achse.a) / 60;
+  const pxh = stdStundePx(root, std);
+  const y = (m) => Math.round((Math.max(achse.a, Math.min(achse.b, m)) - achse.a) / 60 * pxh);
+  const ax = el('div', { class: 'st-wa', 'aria-hidden': 'true' });
+  for (let i = 0; i <= std; i++) ax.append(el('span', { style: 'top:' + i * pxh + 'px' }, String(achse.a / 60 + i)));
+  const raster = el('div', { class: 'st-wg', style: 'grid-template-columns:30px repeat(' + tage.length + ',minmax(0,1fr));--sth:' + pxh + 'px' }, ax);
+  tage.forEach((t, nr) => {
+    const kann = stdKann(t), offen = STD.tagOffen === t.tag && kann, name = STD_TAG[t.wochentag % 7];
+    const [stand, ton, haken, titel] = stdStand(t, d);
+    const kopf = el('div', { class: 'st-tk' + (kann ? ' klick' : ''), style: 'grid-column:' + (nr + 2), role: kann ? 'button' : null, tabindex: kann ? '0' : null, 'aria-expanded': kann ? String(offen) : null, 'data-k': kann ? 't:' + t.tag : null,
+      onclick: () => { if (kann) stdTagWahl(t.tag); },
+      onkeydown: (e) => {
+        if (!kann || e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stdTagWahl(t.tag); }
+        else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          const alle = [...e.currentTarget.closest('.st-blatt').querySelectorAll('.st-tk[role="button"]')];
+          alle[alle.indexOf(e.currentTarget) + (e.key === 'ArrowRight' ? 1 : -1)]?.focus();
+        }
+      } },
+      el('div', { class: 'st-wer' }, el('span', { class: 'st-tn', title: name }, name.slice(0, 2)), el('span', { class: 'st-td' }, +t.tag.slice(8, 10) + '.'),
+        t.tag === d.heute ? el('em', {}, 'heute') : null),
+      el('div', { class: 'st-su', 'data-b': 't:' + t.tag },
+        t.zustand === 'frei' ? el('span', {}, t.feiertag || '') : stdLeer(t) && !t.gebucht ? null : el('b', { class: stdBlass(t) ? 'leise' : '' }, stdSumme(t)),
+        stand ? el('span', { class: ton, title: titel || null }, haken ? stdIco('ok') : null, stand) : null));
+    // Unter dem Raster, über die ganze Breite: der angeklickte Tag mit Arbeitszeit-Satz und seinen Einträgen (derselbe Aufbau wie schmal).
+    let unten = null;
+    if (offen) {
+    const zeilen = stdZeilen(t, d);
+    const sag = t.zeilen.some((z) => (z.fehlt || []).includes('taetigkeit'))
+      ? el('div', { class: 'st-sag' }, stdIco('rede'), el('span', {}, 'Was genau du gemacht hast, sagst du Claude.')) : null;
+    unten = el('div', { class: 'st-tb st-wu', 'data-tag': t.tag }, el('div', { class: 'st-wut' }, STD_TAG[t.wochentag % 7] + ', ' + stdLang(t.tag)),
+      stdArbeitszeit(t, d), zeilen.length ? el('div', { class: 'st-zeilen' }, zeilen) : null, sag);
+    }
+    // .st-tag hat keinen eigenen Kasten (display:contents): Kopf, Spalte und der offene Tag liegen direkt im Raster.
+    raster.append(el('div', { class: 'st-tag' + (t.tag === d.heute ? ' heute' : '') + (stdBlass(t) ? ' blass' : '') + (offen ? ' offen' : ''), 'data-tag': t.tag }, kopf, stdSpalte(t, d, achse, y, nr + 2), unten));
+  });
+  return stdPaaren(el('div', { class: 'st-blatt st-wo' }, raster, d.tage.some((x) => x.zeilen.length) ? null : stdLeerWoche()));
+}
+// Passt der Projektname nicht neben die Dauer, weicht die Dauer; passt er auch allein nicht, kürzt CSS ihn mit Auslassungspunkten.
+function stdBlockTexte(root) {
+  for (const k of root.querySelectorAll('.st-spur.v .st-kk')) {
+    const name = k.firstElementChild, rest = k.lastElementChild;
+    if (rest !== name && rest.classList.contains('st-kd') && name.scrollWidth > name.clientWidth + 1) rest.remove();
+  }
+}
 // Kleiner runder Knopf mit Strich-Icon; data-k hält den Tastaturfokus über das Neuzeichnen.
 function stdRund(icon, label, key, gesperrt, tun) {
   return el('button', { class: 'st-rund', 'aria-label': label, title: label, 'data-k': key, disabled: gesperrt ? '' : null,
@@ -1860,7 +1987,7 @@ function stdAzWahl(tag) {
 let stdGroesse = 0;
 window.addEventListener('resize', () => {
   clearTimeout(stdGroesse);
-  stdGroesse = setTimeout(() => { const root = document.getElementById('stunden-root'); if (root && S.active?.typ === 'stunden') stdKuerzen(root); }, 120);
+  stdGroesse = setTimeout(() => { const root = document.getElementById('stunden-root'); if (root && S.active?.typ === 'stunden') renderStunden(); }, 120);
 });
 document.addEventListener('keydown', (e) => {
   // Esc klappt erst den offenen Eintrag zu, dann den offenen Tag.
@@ -1887,11 +2014,25 @@ function renderStunden() {
   root.append(el('div', { class: 'st-hnav' }, zurueck, stundenNav()));
   if (STD.sicht === 'buero' && STD.bueroDarf) { root.append(stdBuero()); fertig(); return; }
   // Zustände: lädt (ruhige Platzhalter in Tageshöhe), Fehler (ein Satz, „Nochmal versuchen“), keine Arbeitszeit hinterlegt.
-  if (!d) { root.append(el('div', { class: 'st-inh' }, stdPlatzhalter(5))); return; }
+  if (!d) {
+    if (!stdBreit()) { root.append(el('div', { class: 'st-inh' }, stdPlatzhalter(5))); return; }
+    const hoch = 42 + 10 * stdStundePx(root, 10);
+    root.append(el('div', { class: 'st-inh breit' }, el('div', { class: 'st-blatt st-wo st-laedt', 'aria-busy': 'true', 'aria-label': 'Wird geladen' },
+      el('div', { class: 'st-wg', style: 'grid-template-columns:30px repeat(5,minmax(0,1fr));grid-template-rows:' + hoch + 'px' }, el('div'), Array.from({ length: 5 }, () => el('div', { class: 'st-ph v' }, el('i')))))));
+    return;
+  }
   if (d.fehler) { root.append(el('div', { class: 'st-inh' }, stdFehler(d.fehler, () => { STD.d = null; renderStunden(); stundenLade(STD.ziel); }))); fertig(); return; }
   if (!d.kennzahlen?.soll_hinterlegt) { root.append(el('div', { class: 'st-inh' }, el('div', { class: 'st-leer' }, 'Für dich ist noch keine Arbeitszeit hinterlegt. Das richtet das Büro ein.'))); return; }
   const tage = stdTage(d), achse = stdAchse(tage);
   if (STD.tagOffen && !tage.some((t) => t.tag === STD.tagOffen)) { STD.tagOffen = null; STD.detail = null; }
+  STD.farben = stdWochenFarben(d);
+  const ganzLeer = !d.tage.some((t) => t.zeilen.length) && tage.every((t) => !t.zeilen.length && t.tag !== d.heute && t.standard !== false
+    && (t.zustand === 'vor' || t.zustand === 'kommt' || (t.zustand === 'frei' && !t.feiertag)));
+  if (stdBreit() && !ganzLeer) { root.append(el('div', { class: 'st-inh breit' }, STD.monatOffen ? stdMonat(d) : null, stdSpalten(d, tage, root))); stdBlockTexte(root); fertig();
+    // Der angeklickte Tag steht unter dem Raster: nur so weit nachrücken, dass er ganz zu sehen ist.
+    const unten = root.querySelector('.st-wu');
+    if (unten) { const u = unten.getBoundingClientRect(), r = root.getBoundingClientRect(); if (u.bottom > r.bottom) root.scrollTop += Math.min(u.bottom - r.bottom + 16, u.top - r.top - 8); }
+    return; }
   // Aufeinanderfolgende Tage ohne Einträge, an denen nichts zu tun ist, stehen als EINE schmale Zeile da; ein Klick klappt sie auf und wieder zu.
   const still = (t) => !t.zeilen.length && t.tag !== d.heute && t.standard !== false
     && (t.zustand === 'vor' || t.zustand === 'kommt' || (t.zustand === 'frei' && !t.feiertag));
