@@ -1008,6 +1008,37 @@ a.vgvlnk{text-decoration:none;display:inline-flex;align-items:center;font-size:1
 .st-spur.zieht{cursor:ew-resize}
 .st-schild{position:absolute;right:2px;bottom:30px;transform:translateX(50%);background:#1C1C1A;color:#F7F7F5;font-size:11px;font-weight:600;font-style:normal;line-height:1.4;padding:2px 7px;border-radius:7px;white-space:nowrap;z-index:3;pointer-events:none}
 .st-frei{color:#5F5F5A;font-size:12.5px}
+/* Woche als Spalten (Runde 7): breit steht die Woche wie ein Kalender da. Je Tag eine Spalte, die Zeit läuft von oben nach
+   unten, jeder Eintrag ist ein Block (Höhe = Dauer), die Pause ist die Lücke. Darunter der angeklickte Tag mit seinen Einträgen. */
+.st-inh.breit{max-width:1760px}
+.st-wo{padding:8px 24px 14px}
+.st-wg{display:grid;column-gap:0;padding-bottom:10px;grid-template-rows:42px auto auto}
+.st-wo .st-tag{display:contents}
+.st-wo .st-tk{grid-row:1;min-width:0;display:flex;justify-content:space-between;align-items:baseline;gap:8px;height:42px;min-height:0;box-sizing:border-box;padding:12px 10px 0;border-radius:0;overflow:hidden;border-left:1px solid rgba(28,28,26,.10)}
+.st-wo .st-tag.heute .st-tk{background:rgba(28,28,26,.05)}
+.st-wo .st-tag.offen .st-tk{box-shadow:inset 0 -2px 0 #1C1C1A}
+.st-wo .st-su{gap:6px;min-width:0}
+.st-wo .st-su b{font-size:13.5px}
+.st-wa{position:relative;grid-row:2;grid-column:1}
+.st-wa span{position:absolute;right:8px;transform:translateY(-50%);font-size:10px;line-height:1;color:#73736E}
+.st-spur.v{grid-row:2;min-width:0;box-sizing:border-box;border-left:1px solid rgba(28,28,26,.10);box-shadow:0 -1px 0 rgba(28,28,26,.16)}
+.st-wg > .st-tag:last-child > .st-tk,.st-wg > .st-tag:last-child > .st-spur{border-right:1px solid rgba(28,28,26,.10)}
+.st-spur.v .lin{position:absolute;left:0;right:0;height:1px;background:rgba(28,28,26,.05)}
+.st-spur.v i{left:6px;right:6px}
+.st-spur.v .leer{border-radius:8px;background:rgba(28,28,26,.035)}
+.st-spur.v .st-feld{left:0;right:0;top:1px;bottom:2px;display:block;box-sizing:border-box;border-radius:8px;padding:5px 9px;overflow:hidden;cursor:pointer}
+.st-spur.v .st-feld.unv{background-color:#FBECEA;color:#1C1C1A}
+.st-spur.v .st-feld.hin{filter:none}
+.st-kk{display:flex;align-items:baseline;gap:8px;line-height:17px}
+.st-spur.v .st-ft{flex:1 1 auto;min-width:0;margin:0;font-size:12px;line-height:17px;overflow:hidden;text-overflow:ellipsis}
+.st-kd{flex:none;font-size:11px;font-weight:500;opacity:.85}
+.st-ks{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;font-size:11.5px;line-height:15px;opacity:.9}
+.st-spur.v .st-feld.vor > *{color:#1C1C1A}
+.st-spur.v .st-feld .st-kh{display:block;flex:none;font-size:11.5px;line-height:16px;font-weight:600;color:#C93A2E;white-space:nowrap}
+.st-spur.v .abw{border-radius:8px;background:#E6E6E1;color:#5F5F5A;font-size:12px;line-height:17px;padding:6px 9px;box-sizing:border-box}
+.st-wo .st-wu{grid-row:3;grid-column:1 / -1;margin:22px 0 0;padding:18px 0 6px;border-top:1px solid rgba(28,28,26,.16)}
+.st-wo .st-wu > *{max-width:900px}
+.st-wut{font-size:13px;font-weight:600;margin-bottom:4px}
 /* Aufgeklappter Tag: Arbeitszeit-Satz, darunter die einzeiligen Einträge -- über Spur- und Summenspalte */
 .st-tb{margin-left:116px;padding:0 0 14px}
 .st-az{display:block;font-size:12px;line-height:16px;color:#5F5F5A;text-align:left;border-radius:4px}
@@ -1086,6 +1117,8 @@ a.vgvlnk{text-decoration:none;display:inline-flex;align-items:center;font-size:1
 .st-ph i:first-child{width:56px}
 .st-ph i:nth-child(2){width:62%}
 .st-ph i:last-child{width:72px;justify-self:end}
+.st-ph.v{display:block;height:auto;border-top:none;border-left:1px solid rgba(28,28,26,.10);padding:54px 6px 0}
+.st-ph.v i:first-child{width:auto;height:38%;border-radius:8px;justify-self:auto}
 .st-leerw{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;padding:36px 24px 40px;color:#5F5F5A;font-size:12.5px;line-height:19px}
 .st-leerw b{font-size:14px;font-weight:600;color:#1C1C1A}
 .st-leerw span{max-width:440px}
@@ -1202,7 +1235,7 @@ a.vgvlnk{text-decoration:none;display:inline-flex;align-items:center;font-size:1
 .rausw-ok{background:#1C1C1A;color:#F7F7F5;font-size:12.5px;font-weight:600;padding:8px 18px;border-radius:18px}
 .rausw-ok:hover{background:#33332F}
 </style>
-<link rel="stylesheet" href="dashboard.scoped.css?v=mx27gyv8">
+<link rel="stylesheet" href="dashboard.scoped.css?v=mx30u1xa">
 <style>
 /* Einbettung des Projekt-Dashboards in die Board-Huelle. Die Dashboard-Styles
    sind auf #dash-root gekapselt, hier steht nur, wie der Container sitzt. */
@@ -1304,8 +1337,8 @@ body.fokus #sidebar,body.fokus #projside,body.fokus #topbar{display:none!importa
 </div>
 <div id="drawer-root"></div>
 <div id="ctx-root"></div>
-<script src="app.js?v=mx27gyv8"></script>
-<script src="vergabe-uebersicht.js?v=mx27gyv8"></script>
-<script type="module" src="dashboard.js?v=mx27gyv8"></script>
+<script src="app.js?v=mx30u1xa"></script>
+<script src="vergabe-uebersicht.js?v=mx30u1xa"></script>
+<script type="module" src="dashboard.js?v=mx30u1xa"></script>
 </body>
 </html>
