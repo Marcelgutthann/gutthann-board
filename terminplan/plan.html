@@ -6429,7 +6429,7 @@ async function ankerLaden(){
       const dortUid = z.quelle_plan_id === planId ? z.ziel_uid : z.quelle_uid;
       const pv = partnerV.find(v => v.plan_id === dortPlan && v.uid === dortUid);
       const pp = partnerP.find(p => p.id === dortPlan);
-      if(!pv || !pp) continue;
+      if(!pv || !pp || !pv.start_datum) continue;   // Partner ohne Datum (Vergabezeile noch nicht terminiert): kein Vergleich möglich
       ANKER[hierUid] = { partnerPlanName: pp.name + (pp.eingefroren_am ? ' (eingefroren)' : ''),
         partnerDatum: pv.start_datum, partnerName: pv.name };
     }
